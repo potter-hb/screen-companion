@@ -1,0 +1,205 @@
+"""Floating, semi-transparent, always-on-top answer panel."""
+from __future__ import annotations
+
+import ctypes
+
+from PySide6.QtCore import Qt, Signal, QPoint
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QSizeGrip, QSlider, QTextBrowser, QVBoxLayout, QWidget,
+)
+
+
+class _Header(QFrame):
+    def __init__(self, panel: "AnswerPanel"):
+        super().__init__()
+        self._panel = panel
+        self._drag: QPoint | None = None
+        self.setCursor(Qt.SizeAllCursor)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._drag = ev.globalPosition().toPoint() - self._panel.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, ev):
+        if self._drag is not None and ev.buttons() & Qt.LeftButton:
+            self._panel.move(ev.globalPosition().toPoint() - self._drag)
+
+    def mouseReleaseEvent(self, ev):
+        self._drag = None
+
+
+class AnswerPanel(QWidget):
+    follow_up = Signal(str)
+    settings_clicked = Signal()
+    hide_clicked = Signal()
+    history_clicked = Signal()
+
+    def __init__(self, opacity: float = 0.9):
+        super().__init__()
+        self._bg_alpha = opacity
+        self._placed = False
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setMinimumSize(360, 240)
+        self.resize(460, 520)
+        self._build()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(8)
+
+        header = _Header(self)
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("AI 陪伴助手")
+        title.setStyleSheet("color:#f2f4f8;font-weight:600;font-size:14px;")
+        hl.addWidget(title)
+        hl.addStretch(1)
+        self.opacity_slider = QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(40, 100)
+        self.opacity_slider.setValue(int(self._bg_alpha * 100))
+        self.opacity_slider.setFixedWidth(90)
+        self.opacity_slider.setToolTip("背景不透明度")
+        self.opacity_slider.valueChanged.connect(self._on_opacity)
+        hl.addWidget(self.opacity_slider)
+        btn_history = QPushButton("历史")
+        btn_settings = QPushButton("设置")
+        btn_hide = QPushButton("隐藏")
+        for b in (btn_history, btn_settings, btn_hide):
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(
+                "QPushButton{color:#cdd3de;background:rgba(255,255,255,0.08);"
+                "border:none;border-radius:6px;padding:4px 10px;}"
+                "QPushButton:hover{background:rgba(255,255,255,0.18);}"
+            )
+        btn_history.clicked.connect(self.history_clicked)
+        btn_settings.clicked.connect(self.settings_clicked)
+        btn_hide.clicked.connect(self.hide_clicked)
+        hl.addWidget(btn_history)
+        hl.addWidget(btn_settings)
+        hl.addWidget(btn_hide)
+        root.addWidget(header)
+
+        self.preview = QLabel()
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMaximumHeight(150)
+        self.preview.setStyleSheet("background:rgba(0,0,0,0.25);border-radius:6px;")
+        self.preview.hide()
+        root.addWidget(self.preview)
+
+        self.answer = QTextBrowser()
+        self.answer.setOpenExternalLinks(False)
+        self.answer.setStyleSheet(
+            "QTextBrowser{background:transparent;color:#e8eaed;border:none;"
+            "font-size:13px;}"
+        )
+        self.answer.document().setDefaultStyleSheet(
+            "code{background:rgba(255,255,255,0.12);padding:1px 4px;border-radius:4px;}"
+            "pre{background:rgba(0,0,0,0.35);padding:8px;border-radius:6px;}"
+            "a{color:#7fb2ff;}"
+        )
+        self.answer.setPlaceholderText("截取屏幕后，回答会显示在这里。")
+        root.addWidget(self.answer, 1)
+
+        self.status = QLabel("就绪")
+        self.status.setStyleSheet("color:#9aa3b2;font-size:12px;")
+        root.addWidget(self.status)
+
+        footer = QHBoxLayout()
+        self.follow_input = QLineEdit()
+        self.follow_input.setPlaceholderText("针对这张截图追问…")
+        self.follow_input.setStyleSheet(
+            "QLineEdit{background:rgba(255,255,255,0.10);color:#f2f4f8;"
+            "border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:6px;}"
+        )
+        self.follow_input.returnPressed.connect(self._emit_follow)
+        btn_ask = QPushButton("追问")
+        btn_copy = QPushButton("复制")
+        for b in (btn_ask, btn_copy):
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(
+                "QPushButton{color:#0b1220;background:#7fb2ff;border:none;"
+                "border-radius:6px;padding:6px 12px;font-weight:600;}"
+                "QPushButton:hover{background:#9cc4ff;}"
+            )
+        btn_ask.clicked.connect(self._emit_follow)
+        btn_copy.clicked.connect(self._copy)
+        footer.addWidget(self.follow_input, 1)
+        footer.addWidget(btn_ask)
+        footer.addWidget(btn_copy)
+        root.addLayout(footer)
+
+        grip_row = QHBoxLayout()
+        grip_row.addStretch(1)
+        grip_row.addWidget(QSizeGrip(self))
+        root.addLayout(grip_row)
+
+    def _emit_follow(self):
+        text = self.follow_input.text().strip()
+        if text:
+            self.follow_input.clear()
+            self.follow_up.emit(text)
+
+    def _copy(self):
+        QApplication.clipboard().setText(self.answer.toPlainText())
+        self.set_status("已复制到剪贴板")
+
+    def _on_opacity(self, value: int):
+        self._bg_alpha = value / 100.0
+        self.update()
+
+    def set_opacity(self, value: float):
+        self._bg_alpha = value
+        self.opacity_slider.setValue(int(value * 100))
+        self.update()
+
+    def opacity(self) -> float:
+        return self._bg_alpha
+
+    def set_answer(self, markdown: str):
+        self.answer.setMarkdown(markdown)
+
+    def set_status(self, text: str):
+        self.status.setText(text)
+
+    def set_preview(self, pixmap: QPixmap | None):
+        if pixmap is None or pixmap.isNull():
+            self.preview.hide()
+            return
+        scaled = pixmap.scaledToWidth(
+            max(200, self.width() - 40), Qt.SmoothTransformation
+        )
+        if scaled.height() > 150:
+            scaled = scaled.scaledToHeight(150, Qt.SmoothTransformation)
+        self.preview.setPixmap(scaled)
+        self.preview.show()
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), 12, 12)
+        alpha = int(max(0.0, min(1.0, self._bg_alpha)) * 255)
+        p.fillPath(path, QColor(24, 27, 34, alpha))
+        p.setPen(QColor(255, 255, 255, 40))
+        p.drawPath(path)
+
+    def showEvent(self, ev):
+        if not self._placed:
+            screen = QApplication.primaryScreen().availableGeometry()
+            self.move(screen.right() - self.width() - 24, screen.top() + 40)
+            self._placed = True
+        super().showEvent(ev)
+        self.force_top()
+
+    def force_top(self):
+        """Force the frameless window visible and topmost even when another app is foreground."""
+        hwnd = int(self.winId())
+        u = ctypes.windll.user32
+        u.ShowWindow(hwnd, 5)  # SW_SHOW
+        SWP = 0x0001 | 0x0002 | 0x0010 | 0x0040  # NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW
+        u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, SWP)  # HWND_TOPMOST

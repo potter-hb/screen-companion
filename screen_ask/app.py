@@ -1,0 +1,279 @@
+"""Application orchestration: capture -> ask -> floating answer, hotkeys, tray, auto mode."""
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import capture, history, ocr
+from .ai import AIClient, AIError
+from .hotkeys import HotkeyManager
+from .qtutil import pil_to_pixmap
+from .ui.overlay import AnswerPanel
+from .ui.settings import SettingsDialog
+from .ui.snip import SnipOverlay
+
+DEFAULT_QUESTION = "请阅读这张屏幕截图，解释其中的内容并给出清晰、准确的中文说明。"
+AUTO_QUESTION = "请概括当前屏幕的主要内容，指出关键信息；如有代码或错误信息，请解释。"
+
+
+class AskWorker(QThread):
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, client, question, system, image, use_vision, ocr_fallback, max_side):
+        super().__init__()
+        self.client = client
+        self.question = question
+        self.system = system
+        self.image = image
+        self.use_vision = use_vision
+        self.ocr_fallback = ocr_fallback
+        self.max_side = max_side
+
+    def run(self):
+        try:
+            if self.use_vision:
+                try:
+                    text = self.client.ask(
+                        self.question, self.system, image=self.image,
+                        use_vision=True, max_image_side=self.max_side,
+                    )
+                except AIError:
+                    if not (self.ocr_fallback and ocr.available()):
+                        raise
+                    text = self._ask_ocr()
+            else:
+                text = self._ask_ocr()
+            self.done.emit(text)
+        except AIError as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(f"运行异常：{exc}")
+
+    def _ask_ocr(self) -> str:
+        if not ocr.available():
+            raise AIError("当前模型不支持读图，且未安装本地 OCR（pip install rapidocr_onnxruntime）")
+        ocr_text = ocr.recognize(self.image)
+        if not ocr_text:
+            raise AIError("本地 OCR 未识别到文字")
+        return self.client.ask(
+            self.question, self.system, image=None,
+            ocr_text=ocr_text, use_vision=False,
+        )
+
+
+def _tray_icon() -> QIcon:
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(127, 178, 255))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(2, 2, 60, 60, 14, 14)
+    p.setPen(QColor(11, 18, 32))
+    f = p.font()
+    f.setPointSize(34)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pm.rect(), Qt.AlignCenter, "?")
+    p.end()
+    return QIcon(pm)
+
+
+class ScreenAskApp(QObject):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.client = self._make_client()
+        self._last_image = None
+        self._last_hash = None
+        self._frozen = None
+        self._snip = None
+        self._worker = None
+        self._busy = False
+        self._auto_on = False
+        self._current_question = ""
+
+        self.panel = AnswerPanel(config["panel_opacity"])
+        self.panel.follow_up.connect(self.on_follow_up)
+        self.panel.settings_clicked.connect(self.open_settings)
+        self.panel.hide_clicked.connect(self.panel.hide)
+        self.panel.history_clicked.connect(self.open_history)
+
+        self.hotkeys = HotkeyManager()
+        self.auto_timer = QTimer(self)
+        self.auto_timer.timeout.connect(self.auto_tick)
+
+        self._build_tray()
+
+    def start(self):
+        self.register_hotkeys()
+        self.panel.set_status(
+            f"区域提问 {self.config['hotkeys']['snip']} · 窗口提问 {self.config['hotkeys']['window']}"
+        )
+        self.panel.show()
+        self.tray.show()
+
+    def _make_client(self) -> AIClient:
+        return AIClient(
+            self.config["base_url"], self.config["api_key"],
+            self.config["model"], self.config["request_timeout_sec"],
+        )
+
+    def register_hotkeys(self):
+        self.hotkeys.unregister_all()
+        hk = self.config["hotkeys"]
+        mapping = {
+            "snip": self.do_snip,
+            "window": self.do_window,
+            "toggle_panel": self.toggle_panel,
+            "toggle_auto": self.toggle_auto,
+        }
+        failed = [hk[k] for k, fn in mapping.items() if not self.hotkeys.register(hk[k], fn)]
+        if failed:
+            self.panel.set_status("部分快捷键注册失败（可能被占用）：" + ", ".join(failed))
+
+    def _build_tray(self):
+        self.tray = QSystemTrayIcon(_tray_icon(), self)
+        menu = QMenu()
+        act_snip = QAction("区域截图提问", self)
+        act_snip.triggered.connect(self.do_snip)
+        act_window = QAction("当前窗口提问", self)
+        act_window.triggered.connect(self.do_window)
+        self.act_auto = QAction("自动识别模式", self)
+        self.act_auto.setCheckable(True)
+        self.act_auto.triggered.connect(self.toggle_auto)
+        act_panel = QAction("显示/隐藏面板", self)
+        act_panel.triggered.connect(self.toggle_panel)
+        act_settings = QAction("设置", self)
+        act_settings.triggered.connect(self.open_settings)
+        act_quit = QAction("退出", self)
+        act_quit.triggered.connect(self.quit)
+        for a in (act_snip, act_window, self.act_auto, act_panel, act_settings, act_quit):
+            menu.addAction(a)
+        self.tray.setContextMenu(menu)
+        self.tray.setToolTip("ScreenCompanion AI 陪伴助手")
+        self.tray.activated.connect(
+            lambda reason: self.toggle_panel() if reason == QSystemTrayIcon.DoubleClick else None
+        )
+
+    def do_snip(self):
+        self._frozen = capture.grab_full()
+        vs = capture.virtual_screen()
+        geo = QRect(vs["left"], vs["top"], vs["width"], vs["height"])
+        self._snip = SnipOverlay(pil_to_pixmap(self._frozen), geo)
+        self._snip.region_selected.connect(self.on_region)
+        self._snip.cancelled.connect(lambda: setattr(self, "_snip", None))
+        self._snip.show()
+        self._snip.activateWindow()
+        self._snip.setFocus()
+
+    def on_region(self, x, y, w, h):
+        self._snip = None
+        if self._frozen is not None:
+            img = self._frozen.crop((x, y, x + w, y + h))
+            self.ask_image(img, DEFAULT_QUESTION)
+
+    def do_window(self):
+        img = capture.grab_active_window()
+        if img is None:
+            self.panel.show()
+            self.panel.set_status("无法获取当前窗口（前台可能是本程序）")
+            return
+        self.ask_image(img, DEFAULT_QUESTION)
+
+    def ask_image(self, img, question):
+        if self._busy:
+            self.panel.set_status("上一个问题还在回答中…")
+            return
+        self._last_image = img
+        self._current_question = question
+        self._busy = True
+        self.panel.set_preview(pil_to_pixmap(img))
+        self.panel.set_answer("")
+        self.panel.set_status("正在思考…")
+        self.panel.show()
+        self.panel.raise_()
+        self._worker = AskWorker(
+            self.client, question, self.config["system_prompt"], img,
+            bool(self.config["use_vision"]), bool(self.config["ocr_fallback"]),
+            int(self.config["max_image_side"]),
+        )
+        self._worker.done.connect(self.on_done)
+        self._worker.failed.connect(self.on_error)
+        self._worker.start()
+
+    def on_follow_up(self, text):
+        if self._last_image is None:
+            self.panel.set_status("先截取一张屏幕，再追问")
+            return
+        self.ask_image(self._last_image, text)
+
+    def on_done(self, text):
+        self._busy = False
+        history.append(self._current_question, text)
+        self.panel.set_answer(text)
+        self.panel.set_status("完成")
+
+    def on_error(self, msg):
+        self._busy = False
+        self.panel.set_answer(f"**出错了**\n\n{msg}")
+        self.panel.set_status("出错")
+
+    def auto_tick(self):
+        if self._busy:
+            return
+        img = capture.grab_active_window()
+        if img is None:
+            return
+        h = capture.average_hash(img)
+        if self._last_hash is not None and capture.hamming(h, self._last_hash) < 3:
+            return
+        self._last_hash = h
+        self.ask_image(img, AUTO_QUESTION)
+
+    def toggle_auto(self):
+        self._auto_on = not self._auto_on
+        self.act_auto.setChecked(self._auto_on)
+        if self._auto_on:
+            self._last_hash = None
+            self.auto_timer.start(int(self.config["auto_interval_sec"]) * 1000)
+            self.panel.set_status(f"自动模式已开启（每 {self.config['auto_interval_sec']} 秒）")
+        else:
+            self.auto_timer.stop()
+            self.panel.set_status("自动模式已关闭")
+
+    def toggle_panel(self):
+        if self.panel.isVisible():
+            self.panel.hide()
+        else:
+            self.panel.show()
+            self.panel.raise_()
+
+    def open_history(self):
+        from .ui.history import HistoryDialog
+
+        dlg = HistoryDialog(self.panel)
+        if dlg.exec() and dlg.chosen:
+            self.panel.set_answer(dlg.chosen.get("answer", ""))
+            self.panel.set_status("历史记录 " + dlg.chosen.get("time", ""))
+            self.panel.show()
+            self.panel.raise_()
+            self.panel.force_top()
+
+    def open_settings(self):
+        dlg = SettingsDialog(self.config, self.panel)
+        if dlg.exec():
+            self.client = self._make_client()
+            self.register_hotkeys()
+            self.panel.set_opacity(self.config["panel_opacity"])
+            if self._auto_on:
+                self.auto_timer.start(int(self.config["auto_interval_sec"]) * 1000)
+            self.panel.set_status("设置已保存")
+
+    def quit(self):
+        self.config["panel_opacity"] = self.panel.opacity()
+        self.config.save()
+        self.hotkeys.unregister_all()
+        QApplication.quit()

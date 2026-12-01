@@ -1,0 +1,19 @@
+{
+  "base_url": "http://127.0.0.1:57321/gw/codex/v1",
+  "api_key": "",
+  "model": "qwen4-max",
+  "use_vision": false,
+  "ocr_fallback": true,
+  "system_prompt": "你是一个桌面 AI 陪伴助手。请理解用户提供的屏幕文字或截图，用清晰、准确、友好的中文回应。",
+  "auto_interval_sec": 6,
+  "auto_target": "active_window",
+  "panel_opacity": 0.9,
+  "max_image_side": 1600,
+  "request_timeout_sec": 120,
+  "hotkeys": {
+    "snip": "ctrl+alt+a",
+    "window": "ctrl+alt+w",
+    "toggle_panel": "ctrl+alt+q",
+    "toggle_auto": "ctrl+alt+z"
+  }
+}
