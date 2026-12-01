@@ -6,7 +6,7 @@ import ctypes
 from PySide6.QtCore import Qt, Signal, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QApplication, QFrame, QHBoxLayout, QLabel, QPushButton,
     QSizeGrip, QSlider, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -16,6 +16,16 @@ _ICON_BTN_STYLE = (
     "QPushButton{color:#cdd6e4;background:rgba(255,255,255,0.06);"
     "border:none;border-radius:4px;font-size:14px;padding:0;}"
     "QPushButton:hover{background:rgba(255,255,255,0.20);color:#ffffff;}"
+)
+
+# Footer actions: readable but low contrast, so they do not pull the eye away
+# from the answer.
+_ACTION_BTN_STYLE = (
+    "QPushButton{color:#b9c2d0;background:rgba(255,255,255,0.05);"
+    "border:1px solid rgba(255,255,255,0.07);border-radius:4px;"
+    "padding:4px 10px;font-size:12px;}"
+    "QPushButton:hover{background:rgba(255,255,255,0.13);color:#eef1f6;}"
+    "QPushButton:pressed{background:rgba(255,255,255,0.20);}"
 )
 
 
@@ -50,7 +60,8 @@ class AnswerPanel(QWidget):
     settings_clicked = Signal()
     hide_clicked = Signal()
     history_clicked = Signal()
-    recapture_clicked = Signal()
+    capture_clicked = Signal()
+    analyze_clicked = Signal()
 
     def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 13):
         super().__init__()
@@ -81,6 +92,13 @@ class AnswerPanel(QWidget):
         title.setStyleSheet("color:#f2f4f8;font-weight:600;font-size:13px;")
         hl.addWidget(title)
         hl.addStretch(1)
+        btn_capture = QPushButton("⌗")
+        btn_capture.setCursor(Qt.PointingHandCursor)
+        btn_capture.setToolTip("截图识别（等同于快捷键）")
+        btn_capture.setFixedSize(24, 24)
+        btn_capture.setStyleSheet(_ICON_BTN_STYLE)
+        btn_capture.clicked.connect(self.capture_clicked)
+        hl.addWidget(btn_capture)
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setRange(40, 100)
         self.opacity_slider.setValue(int(self._bg_alpha * 100))
@@ -89,7 +107,6 @@ class AnswerPanel(QWidget):
         self.opacity_slider.valueChanged.connect(self._on_opacity)
         hl.addWidget(self.opacity_slider)
         for glyph, tip, sig in (
-            ("↻", "重新识别（重新截屏提问）", self.recapture_clicked),
             ("≣", "历史记录", self.history_clicked),
             ("⚙", "设置（含快捷键绑定）", self.settings_clicked),
             ("—", "隐藏面板", self.hide_clicked),
@@ -139,28 +156,20 @@ class AnswerPanel(QWidget):
         root.addWidget(self.status)
 
         footer = QHBoxLayout()
-        self.follow_input = QLineEdit()
-        self.follow_input.setPlaceholderText("针对这张截图追问…")
-        self.follow_input.setStyleSheet(
-            "QLineEdit{background:rgba(255,255,255,0.10);color:#f2f4f8;"
-            "border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:6px;}"
-        )
-        self.follow_input.returnPressed.connect(self._emit_follow)
-        btn_ask = QPushButton("追问")
-        btn_copy = QPushButton("复制")
-        for b in (btn_ask, btn_copy):
+        footer.setSpacing(6)
+        self.btn_analyze = QPushButton("分析报错")
+        self.btn_analyze.setToolTip("重新读取当前画面，定位报错原因并给出修复步骤")
+        self.btn_detail = QPushButton("补充细节")
+        self.btn_detail.setToolTip("针对同一张截图，要求更详细、更展开的说明")
+        for b in (self.btn_analyze, self.btn_detail):
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(
-                "QPushButton{color:#0b1220;background:#7fb2ff;border:none;"
-                "border-radius:5px;padding:4px 9px;font-size:12px;font-weight:600;}"
-                "QPushButton:hover{background:#9cc4ff;}"
-            )
-            b.setFixedHeight(24)
-        btn_ask.clicked.connect(self._emit_follow)
-        btn_copy.clicked.connect(self._copy)
-        footer.addWidget(self.follow_input, 1)
-        footer.addWidget(btn_ask)
-        footer.addWidget(btn_copy)
+            b.setStyleSheet(_ACTION_BTN_STYLE)
+            b.setFixedHeight(26)
+        self.btn_analyze.clicked.connect(self.analyze_clicked)
+        self.btn_detail.clicked.connect(self._ask_detail)
+        footer.addStretch(1)
+        footer.addWidget(self.btn_analyze)
+        footer.addWidget(self.btn_detail)
         root.addLayout(footer)
 
         self.grip = QSizeGrip(self)
@@ -183,15 +192,10 @@ class AnswerPanel(QWidget):
             f"自动 {show('toggle_auto')}"
         )
 
-    def _emit_follow(self):
-        text = self.follow_input.text().strip()
-        if text:
-            self.follow_input.clear()
-            self.follow_up.emit(text)
-
-    def _copy(self):
-        QApplication.clipboard().setText(self.answer.toPlainText())
-        self.set_status("已复制到剪贴板")
+    def _ask_detail(self):
+        self.follow_up.emit(
+            "请针对同一张截图展开说明：补充关键细节、推理过程和容易忽略的地方"
+        )
 
     def _on_opacity(self, value: int):
         self._bg_alpha = value / 100.0
@@ -271,6 +275,11 @@ class AnswerPanel(QWidget):
         path = QPainterPath()
         path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), 12, 12)
         alpha = int(max(0.0, min(1.0, self._bg_alpha)) * 255)
+        # Two passes: a nearly opaque base plus the user's alpha on top. This
+        # keeps the surface readable over busy backgrounds while still
+        # honouring the opacity slider.
+        base = int(alpha * 0.55)
+        p.fillPath(path, QColor(16, 18, 24, base))
         p.fillPath(path, QColor(24, 27, 34, alpha))
         p.setPen(QColor(255, 255, 255, 40))
         p.drawPath(path)

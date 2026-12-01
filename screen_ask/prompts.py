@@ -63,6 +63,16 @@ STYLES: dict[str, AnswerStyle] = {
         "再解释它在做什么或表达什么，最后指出用户下一步通常该关注什么。"
         "结构清晰但不要过长，控制在合理篇幅内。",
     ),
+    "detail": AnswerStyle(
+        "detail", "展开说明",
+        "这是要求展开说明的请求，前面已经给过一次简短回答。"
+        "不要重复上一轮的结论，直接补足细节：\n"
+        "1. **关键细节**：上一轮没展开的参数、步骤、前提条件。\n"
+        "2. **推理过程**：结论是怎么得出的，中间每一步的依据。\n"
+        "3. **容易忽略的点**：边界情况、常见误区、副作用。\n"
+        "4. **可操作的补充**：如果要做，具体怎么做。\n"
+        "篇幅可以比上一轮长，但每一句都要有信息量。",
+    ),
 }
 
 DEFAULT_STYLE = STYLES["explain"]
@@ -86,11 +96,18 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
 ]
 
 
+_DETAIL_PATTERN = re.compile(
+    r"展开|更详细|详细.*说|再详细|详细一点|详细些|补充.*细节|再具体|深入", re.I
+)
+
+
 def classify(question: str) -> AnswerStyle:
     """Pick the answer skeleton from the user's wording."""
     text = (question or "").strip()
     if not text:
         return DEFAULT_STYLE
+    if _DETAIL_PATTERN.search(text):
+        return STYLES["detail"]
     for key, pattern in _PATTERNS:
         if pattern.search(text):
             return STYLES[key]

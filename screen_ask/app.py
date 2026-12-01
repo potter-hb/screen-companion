@@ -116,7 +116,8 @@ class ScreenAskApp(QObject):
         self.panel.settings_clicked.connect(self.open_settings)
         self.panel.hide_clicked.connect(self.panel.hide)
         self.panel.history_clicked.connect(self.open_history)
-        self.panel.recapture_clicked.connect(self.do_snip)
+        self.panel.capture_clicked.connect(self.do_snip)
+        self.panel.analyze_clicked.connect(self.do_analyze_error)
 
         self.hotkeys = HotkeyManager()
         self.auto_timer = QTimer(self)
@@ -218,6 +219,18 @@ class ScreenAskApp(QObject):
             return
         self.ask_image(self._last_image, text)
 
+    def do_analyze_error(self):
+        """Re-capture and analyse whatever error is on screen right now."""
+        self.panel.hide()
+        QApplication.processEvents()
+        img = capture.grab_full()
+        self.panel.show()
+        self.panel.raise_()
+        self.ask_image(
+            img,
+            "屏幕上有报错或异常，请分析报错原因并给出修复步骤",
+        )
+
     def on_done(self, text):
         self._busy = False
         history.append(self._current_question, text)
@@ -232,9 +245,7 @@ class ScreenAskApp(QObject):
     def auto_tick(self):
         if self._busy:
             return
-        img = capture.grab_active_window()
-        if img is None:
-            return
+        img = capture.grab_full()
         h = capture.average_hash(img)
         if self._last_hash is not None and capture.hamming(h, self._last_hash) < 3:
             return
