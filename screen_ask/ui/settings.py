@@ -211,19 +211,24 @@ class SettingsDialog(QDialog):
 
         hk_box = QGroupBox("全局快捷键")
         hk_form = QFormLayout(hk_box)
+        hint = QLabel(
+            "点按钮 → 按下新的组合键 → 自动填入。Esc 取消。"
+            "鼠标侧键直接按侧键即可绑定为 mouse4 / mouse5。"
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8b95a5;font-size:12px;")
+        hk_form.addRow(hint)
         self.hk_snip = HotkeyEdit()
-        self.hk_window = HotkeyEdit()
         self.hk_panel = HotkeyEdit()
         self.hk_auto = HotkeyEdit()
-        hk_form.addRow("区域截图提问", self.hk_snip)
-        hk_form.addRow("当前窗口提问", self.hk_window)
+        hk_form.addRow("全屏识别", self.hk_snip)
         hk_form.addRow("显示/隐藏面板", self.hk_panel)
         hk_form.addRow("开关自动模式", self.hk_auto)
         self.hk_conflict = QLabel("")
         self.hk_conflict.setWordWrap(True)
         self.hk_conflict.setStyleSheet("color:#ff8a80;font-size:12px;")
         hk_form.addRow(self.hk_conflict)
-        for edit in (self.hk_snip, self.hk_window, self.hk_panel, self.hk_auto):
+        for edit in (self.hk_snip, self.hk_panel, self.hk_auto):
             edit.changed.connect(lambda _=None: self._check_conflicts())
         layout.addWidget(hk_box)
 
@@ -257,7 +262,6 @@ class SettingsDialog(QDialog):
         self.click_through.setChecked(bool(c.get("click_through", False)))
         hk = c["hotkeys"]
         self.hk_snip.set_combo(hk["snip"])
-        self.hk_window.set_combo(hk["window"])
         self.hk_panel.set_combo(hk["toggle_panel"])
         self.hk_auto.set_combo(hk["toggle_auto"])
         self.prompt.setPlainText(c["system_prompt"])
@@ -265,8 +269,7 @@ class SettingsDialog(QDialog):
 
     def _check_conflicts(self):
         edits = [
-            ("区域截图提问", self.hk_snip),
-            ("当前窗口提问", self.hk_window),
+            ("全屏识别", self.hk_snip),
             ("显示/隐藏面板", self.hk_panel),
             ("开关自动模式", self.hk_auto),
         ]
@@ -301,7 +304,6 @@ class SettingsDialog(QDialog):
         c["click_through"] = self.click_through.isChecked()
         c["hotkeys"] = {
             "snip": self.hk_snip.combo(),
-            "window": self.hk_window.combo(),
             "toggle_panel": self.hk_panel.combo(),
             "toggle_auto": self.hk_auto.combo(),
         }

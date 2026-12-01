@@ -34,7 +34,6 @@ DEFAULTS = {
     "request_timeout_sec": 120,
     "hotkeys": {
         "snip": "ctrl+alt+a",
-        "window": "ctrl+alt+w",
         "toggle_panel": "ctrl+alt+q",
         "toggle_auto": "ctrl+alt+z",
     },
@@ -85,6 +84,8 @@ class Config:
                 pass
         else:
             _merge(data, _codex_prefill())
+        # Drop bindings for actions that no longer exist.
+        data["hotkeys"] = {k: v for k, v in data.get("hotkeys", {}).items() if k in DEFAULTS["hotkeys"]}
         return cls(data)
 
     def save(self) -> None:

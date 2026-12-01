@@ -4,13 +4,26 @@ from __future__ import annotations
 import ctypes
 
 from PySide6.QtCore import Qt, Signal, QPoint
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QSizeGrip, QSlider, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from .. import winproc
+
+_ICON_BTN_STYLE = (
+    "QPushButton{color:#cdd6e4;background:rgba(255,255,255,0.06);"
+    "border:none;border-radius:4px;font-size:14px;padding:0;}"
+    "QPushButton:hover{background:rgba(255,255,255,0.20);color:#ffffff;}"
+)
+
+
+def _pretty(combo: str) -> str:
+    """'ctrl+alt+a' -> 'Ctrl+Alt+A' for display."""
+    if not combo:
+        return "未绑定"
+    return "+".join(p[:1].upper() + p[1:] for p in combo.split("+"))
 
 
 class _Header(QFrame):
@@ -37,6 +50,7 @@ class AnswerPanel(QWidget):
     settings_clicked = Signal()
     hide_clicked = Signal()
     history_clicked = Signal()
+    recapture_clicked = Signal()
 
     def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 13):
         super().__init__()
@@ -46,59 +60,58 @@ class AnswerPanel(QWidget):
         self._font_family = font_family
         self._font_size = font_size
         self._click_through = False
+        self._hotkeys: dict[str, str] = {}
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setMinimumSize(360, 240)
-        self.resize(460, 520)
+        self.setMinimumSize(360, 260)
+        self.resize(460, 560)
         self._build()
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(6)
 
         header = _Header(self)
         hl = QHBoxLayout(header)
         hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
         title = QLabel("AI 陪伴助手")
-        title.setStyleSheet("color:#f2f4f8;font-weight:600;font-size:14px;")
+        title.setStyleSheet("color:#f2f4f8;font-weight:600;font-size:13px;")
         hl.addWidget(title)
         hl.addStretch(1)
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setRange(40, 100)
         self.opacity_slider.setValue(int(self._bg_alpha * 100))
-        self.opacity_slider.setFixedWidth(90)
+        self.opacity_slider.setFixedWidth(64)
         self.opacity_slider.setToolTip("背景不透明度")
         self.opacity_slider.valueChanged.connect(self._on_opacity)
         hl.addWidget(self.opacity_slider)
-        btn_clear = QPushButton("清晰")
-        btn_clear.setToolTip("恢复完全不透明，便于阅读")
-        btn_clear.setCursor(Qt.PointingHandCursor)
-        btn_clear.setStyleSheet(
-            "QPushButton{color:#cdd3de;background:rgba(255,255,255,0.08);"
-            "border:none;border-radius:6px;padding:4px 8px;}"
-            "QPushButton:hover{background:rgba(255,255,255,0.18);}"
-        )
-        btn_clear.clicked.connect(lambda: self.set_opacity(1.0))
-        hl.addWidget(btn_clear)
-        btn_history = QPushButton("历史")
-        btn_settings = QPushButton("设置")
-        btn_hide = QPushButton("隐藏")
-        for b in (btn_history, btn_settings, btn_hide):
+        for glyph, tip, sig in (
+            ("↻", "重新识别（重新截屏提问）", self.recapture_clicked),
+            ("≣", "历史记录", self.history_clicked),
+            ("⚙", "设置（含快捷键绑定）", self.settings_clicked),
+            ("—", "隐藏面板", self.hide_clicked),
+        ):
+            b = QPushButton(glyph)
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(
-                "QPushButton{color:#cdd3de;background:rgba(255,255,255,0.08);"
-                "border:none;border-radius:6px;padding:4px 10px;}"
-                "QPushButton:hover{background:rgba(255,255,255,0.18);}"
-            )
-        btn_history.clicked.connect(self.history_clicked)
-        btn_settings.clicked.connect(self.settings_clicked)
-        btn_hide.clicked.connect(self.hide_clicked)
-        hl.addWidget(btn_history)
-        hl.addWidget(btn_settings)
-        hl.addWidget(btn_hide)
+            b.setToolTip(tip)
+            b.setFixedSize(24, 24)
+            b.setStyleSheet(_ICON_BTN_STYLE)
+            b.clicked.connect(sig)
+            hl.addWidget(b)
         root.addWidget(header)
+
+        # Always-on shortcut hints so the binding is discoverable without
+        # opening settings.
+        self.hints = QLabel()
+        self.hints.setWordWrap(True)
+        self.hints.setStyleSheet(
+            "QLabel{color:#7f8b9e;font-size:11px;background:rgba(255,255,255,0.04);"
+            "border-radius:4px;padding:3px 6px;}"
+        )
+        root.addWidget(self.hints)
 
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
@@ -139,9 +152,10 @@ class AnswerPanel(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(
                 "QPushButton{color:#0b1220;background:#7fb2ff;border:none;"
-                "border-radius:6px;padding:6px 12px;font-weight:600;}"
+                "border-radius:5px;padding:4px 9px;font-size:12px;font-weight:600;}"
                 "QPushButton:hover{background:#9cc4ff;}"
             )
+            b.setFixedHeight(24)
         btn_ask.clicked.connect(self._emit_follow)
         btn_copy.clicked.connect(self._copy)
         footer.addWidget(self.follow_input, 1)
@@ -149,10 +163,25 @@ class AnswerPanel(QWidget):
         footer.addWidget(btn_copy)
         root.addLayout(footer)
 
+        self.grip = QSizeGrip(self)
+        self.grip.setFixedSize(12, 12)
         grip_row = QHBoxLayout()
+        grip_row.setContentsMargins(0, 0, 0, 0)
         grip_row.addStretch(1)
-        grip_row.addWidget(QSizeGrip(self))
+        grip_row.addWidget(self.grip)
         root.addLayout(grip_row)
+
+    def set_hotkeys(self, hotkeys: dict[str, str]) -> None:
+        """Refresh the shortcut hint strip from the current bindings."""
+        self._hotkeys = dict(hotkeys or {})
+
+        def show(key: str) -> str:
+            return _pretty(self._hotkeys.get(key, ""))
+
+        self.hints.setText(
+            f"识别 {show('snip')}   隐藏 {show('toggle_panel')}   "
+            f"自动 {show('toggle_auto')}"
+        )
 
     def _emit_follow(self):
         text = self.follow_input.text().strip()

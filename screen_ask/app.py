@@ -11,7 +11,6 @@ from .hotkeys import HotkeyManager
 from .qtutil import pil_to_pixmap
 from .ui.overlay import AnswerPanel
 from .ui.settings import SettingsDialog
-from .ui.snip import SnipOverlay
 
 DEFAULT_QUESTION = "请阅读这张屏幕截图，解释其中的内容并给出清晰、准确的中文说明。"
 AUTO_QUESTION = "请概括当前屏幕的主要内容，指出关键信息；如有代码或错误信息，请解释。"
@@ -63,6 +62,15 @@ class AskWorker(QThread):
 
 
 def _tray_icon() -> QIcon:
+    from pathlib import Path
+
+    # Prefer the character icon shipped next to the package.
+    png = Path(__file__).resolve().parent.parent / "screen-companion.png"
+    if png.exists():
+        icon = QIcon(str(png))
+        if not icon.isNull():
+            return icon
+
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
@@ -87,8 +95,6 @@ class ScreenAskApp(QObject):
         self.client = self._make_client()
         self._last_image = None
         self._last_hash = None
-        self._frozen = None
-        self._snip = None
         self._worker = None
         self._busy = False
         self._auto_on = False
@@ -99,12 +105,18 @@ class ScreenAskApp(QObject):
             config.get("font_family", ""),
             int(config.get("font_size", 13)),
         )
+        from pathlib import Path
+
+        app_png = Path(__file__).resolve().parent.parent / "screen-companion.png"
+        if app_png.exists():
+            self.panel.setWindowIcon(QIcon(str(app_png)))
         self.panel.set_capture_protection(bool(config.get("protect_from_capture", True)))
         self.panel.set_click_through(bool(config.get("click_through", False)))
         self.panel.follow_up.connect(self.on_follow_up)
         self.panel.settings_clicked.connect(self.open_settings)
         self.panel.hide_clicked.connect(self.panel.hide)
         self.panel.history_clicked.connect(self.open_history)
+        self.panel.recapture_clicked.connect(self.do_snip)
 
         self.hotkeys = HotkeyManager()
         self.auto_timer = QTimer(self)
@@ -116,7 +128,8 @@ class ScreenAskApp(QObject):
         ocr.warmup()
         self.register_hotkeys()
         self.panel.set_status(
-            f"区域提问 {self.config['hotkeys']['snip']} · 窗口提问 {self.config['hotkeys']['window']}"
+            f"全屏识别 {self.config['hotkeys']['snip']} · "
+            f"隐藏 {self.config['hotkeys']['toggle_panel']}"
         )
         self.panel.show()
         self.tray.show()
@@ -132,10 +145,10 @@ class ScreenAskApp(QObject):
         hk = self.config["hotkeys"]
         mapping = {
             "snip": self.do_snip,
-            "window": self.do_window,
             "toggle_panel": self.toggle_panel,
             "toggle_auto": self.toggle_auto,
         }
+        self.panel.set_hotkeys(hk)
         failed = [
             hk[k] for k, fn in mapping.items()
             if not self.hotkeys.register(hk[k], fn, k)
@@ -150,10 +163,8 @@ class ScreenAskApp(QObject):
     def _build_tray(self):
         self.tray = QSystemTrayIcon(_tray_icon(), self)
         menu = QMenu()
-        act_snip = QAction("区域截图提问", self)
+        act_snip = QAction("全屏识别", self)
         act_snip.triggered.connect(self.do_snip)
-        act_window = QAction("当前窗口提问", self)
-        act_window.triggered.connect(self.do_window)
         self.act_auto = QAction("自动识别模式", self)
         self.act_auto.setCheckable(True)
         self.act_auto.triggered.connect(self.toggle_auto)
@@ -163,7 +174,7 @@ class ScreenAskApp(QObject):
         act_settings.triggered.connect(self.open_settings)
         act_quit = QAction("退出", self)
         act_quit.triggered.connect(self.quit)
-        for a in (act_snip, act_window, self.act_auto, act_panel, act_settings, act_quit):
+        for a in (act_snip, self.act_auto, act_panel, act_settings, act_quit):
             menu.addAction(a)
         self.tray.setContextMenu(menu)
         self.tray.setToolTip("ScreenCompanion AI 陪伴助手")
@@ -172,28 +183,12 @@ class ScreenAskApp(QObject):
         )
 
     def do_snip(self):
-        self._frozen = capture.grab_full()
-        vs = capture.virtual_screen()
-        geo = QRect(vs["left"], vs["top"], vs["width"], vs["height"])
-        self._snip = SnipOverlay(pil_to_pixmap(self._frozen), geo)
-        self._snip.region_selected.connect(self.on_region)
-        self._snip.cancelled.connect(lambda: setattr(self, "_snip", None))
-        self._snip.show()
-        self._snip.activateWindow()
-        self._snip.setFocus()
-
-    def on_region(self, x, y, w, h):
-        self._snip = None
-        if self._frozen is not None:
-            img = self._frozen.crop((x, y, x + w, y + h))
-            self.ask_image(img, DEFAULT_QUESTION)
-
-    def do_window(self):
-        img = capture.grab_active_window()
-        if img is None:
-            self.panel.show()
-            self.panel.set_status("无法获取当前窗口（前台可能是本程序）")
-            return
+        """Capture the whole screen and answer about it. No region selection."""
+        self.panel.hide()  # keep the panel itself out of the capture
+        QApplication.processEvents()
+        img = capture.grab_full()
+        self.panel.show()
+        self.panel.raise_()
         self.ask_image(img, DEFAULT_QUESTION)
 
     def ask_image(self, img, question):
