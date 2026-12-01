@@ -4,6 +4,7 @@ from __future__ import annotations
 import httpx
 
 from . import capture
+from .prompts import classify
 
 
 class AIError(RuntimeError):
@@ -27,8 +28,8 @@ class AIClient:
         max_image_side: int = 1600,
     ) -> str:
         text = question.strip()
-        if not use_vision and ocr_text:
-            text = f"{text}\n\n[屏幕识别文字]\n{ocr_text}"
+        style = classify(question)
+        instruction = _with_style(system_prompt, style)
         content: list[dict] = [{"type": "input_text", "text": text}]
         if image is not None and use_vision:
             content.append(
@@ -38,10 +39,22 @@ class AIClient:
                     "detail": "auto",
                 }
             )
+        return self._post(instruction, [{"role": "user", "content": content}])
+
+    def ask_ocr(self, question: str, system_prompt: str, ocr_text: str) -> str:
+        """Ask over already-recognised text, applying the style scaffold."""
+        style = classify(question)
+        instruction = _with_style(system_prompt, style)
+        text = f"{question.strip()}\n\n[屏幕识别文字]\n{ocr_text.strip()}"
+        return self._post(instruction, [
+            {"role": "user", "content": [{"type": "input_text", "text": text}]}
+        ])
+
+    def _post(self, instruction: str, conversation: list[dict]) -> str:
         body = {
             "model": self.model,
-            "instructions": system_prompt,
-            "input": [{"role": "user", "content": content}],
+            "instructions": instruction,
+            "input": conversation,
             "stream": False,
         }
         headers = {
@@ -50,10 +63,7 @@ class AIClient:
         }
         try:
             resp = httpx.post(
-                f"{self.base_url}/responses",
-                json=body,
-                headers=headers,
-                timeout=self.timeout,
+                f"{self.base_url}/responses", json=body, headers=headers, timeout=self.timeout,
             )
         except httpx.HTTPError as exc:
             raise AIError(f"网络请求失败：{exc}") from exc
@@ -64,6 +74,13 @@ class AIClient:
         except ValueError as exc:
             raise AIError("接口返回了无法解析的内容") from exc
         return _extract_text(data)
+
+
+def _with_style(system_prompt: str, style) -> str:
+    return "\n".join([
+        system_prompt.strip(), "",
+        f"【回答结构 · {style.label}】", style.instruction,
+    ])
 
 
 def _error_detail(resp: httpx.Response) -> str:

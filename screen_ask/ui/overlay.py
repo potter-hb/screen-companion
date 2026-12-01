@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QSizeGrip, QSlider, QTextBrowser, QVBoxLayout, QWidget,
 )
 
+from .. import winproc
+
 
 class _Header(QFrame):
     def __init__(self, panel: "AnswerPanel"):
@@ -36,10 +38,14 @@ class AnswerPanel(QWidget):
     hide_clicked = Signal()
     history_clicked = Signal()
 
-    def __init__(self, opacity: float = 0.9):
+    def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 13):
         super().__init__()
         self._bg_alpha = opacity
         self._placed = False
+        self._capture_protection = False
+        self._font_family = font_family
+        self._font_size = font_size
+        self._click_through = False
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -66,6 +72,16 @@ class AnswerPanel(QWidget):
         self.opacity_slider.setToolTip("背景不透明度")
         self.opacity_slider.valueChanged.connect(self._on_opacity)
         hl.addWidget(self.opacity_slider)
+        btn_clear = QPushButton("清晰")
+        btn_clear.setToolTip("恢复完全不透明，便于阅读")
+        btn_clear.setCursor(Qt.PointingHandCursor)
+        btn_clear.setStyleSheet(
+            "QPushButton{color:#cdd3de;background:rgba(255,255,255,0.08);"
+            "border:none;border-radius:6px;padding:4px 8px;}"
+            "QPushButton:hover{background:rgba(255,255,255,0.18);}"
+        )
+        btn_clear.clicked.connect(lambda: self.set_opacity(1.0))
+        hl.addWidget(btn_clear)
         btn_history = QPushButton("历史")
         btn_settings = QPushButton("设置")
         btn_hide = QPushButton("隐藏")
@@ -94,9 +110,9 @@ class AnswerPanel(QWidget):
         self.answer = QTextBrowser()
         self.answer.setOpenExternalLinks(False)
         self.answer.setStyleSheet(
-            "QTextBrowser{background:transparent;color:#e8eaed;border:none;"
-            "font-size:13px;}"
+            "QTextBrowser{background:transparent;color:#e8eaed;border:none;}"
         )
+        self._apply_font()
         self.answer.document().setDefaultStyleSheet(
             "code{background:rgba(255,255,255,0.12);padding:1px 4px;border-radius:4px;}"
             "pre{background:rgba(0,0,0,0.35);padding:8px;border-radius:6px;}"
@@ -160,6 +176,48 @@ class AnswerPanel(QWidget):
     def opacity(self) -> float:
         return self._bg_alpha
 
+    def _apply_font(self):
+        """Apply the configured family and size to the answer area."""
+        from PySide6.QtGui import QFont
+
+        font = QFont(self._font_family or "Microsoft YaHei UI")
+        font.setPointSize(max(9, min(28, int(self._font_size))))
+        self.answer.setFont(font)
+
+    def set_font(self, family: str = "", size: int = 13) -> None:
+        self._font_family = family
+        self._font_size = size
+        self._apply_font()
+
+    def font_family(self) -> str:
+        return self._font_family
+
+    def font_size(self) -> int:
+        return self._font_size
+
+    def set_click_through(self, enable: bool) -> bool:
+        """Let clicks fall through to the window underneath."""
+        self._click_through = bool(enable)
+        return self._apply_click_through()
+
+    def click_through(self) -> bool:
+        return self._click_through
+
+    def _apply_click_through(self) -> bool:
+        return winproc.set_click_through(int(self.winId()), self._click_through)
+
+    def set_capture_protection(self, enable: bool) -> bool:
+        """Hide this panel from screen capture (OBS, screenshots, screen share)."""
+        self._capture_protection = bool(enable)
+        return self._apply_capture_protection()
+
+    def capture_protection(self) -> bool:
+        return self._capture_protection
+
+    def _apply_capture_protection(self) -> bool:
+        hwnd = int(self.winId())  # winId() creates the native window if needed
+        return winproc.protect_window(hwnd, self._capture_protection)
+
     def set_answer(self, markdown: str):
         self.answer.setMarkdown(markdown)
 
@@ -195,6 +253,8 @@ class AnswerPanel(QWidget):
             self._placed = True
         super().showEvent(ev)
         self.force_top()
+        self._apply_capture_protection()
+        self._apply_click_through()
 
     def force_top(self):
         """Force the frameless window visible and topmost even when another app is foreground."""

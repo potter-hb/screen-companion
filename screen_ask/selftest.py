@@ -29,10 +29,13 @@ def run() -> int:
     if not ocr.available():
         print("OCR unavailable; cannot continue")
         return 1
-    ocr_text = ocr.recognize(img)
-    text = client.ask(
-        "请用一句话描述这些文字。", cfg["system_prompt"],
-        ocr_text=ocr_text, use_vision=False,
+    result = ocr.recognize(img)
+    if not result:
+        print("OCR returned no text")
+        return 1
+    print(f"OCR lines: {len(result.lines)} | content lines: {len(result.content_lines)}")
+    text = client.ask_ocr(
+        "请用一句话描述这些文字。", cfg["system_prompt"], result.content_text,
     )
     print("OCR OK:")
     print(text)

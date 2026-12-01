@@ -11,6 +11,14 @@
 - 有效互动：Markdown 渲染、就地追问、一键复制、历史记录回看。
 - 快捷唤醒 / 关闭：全局快捷键后台常驻，任意界面都能触发；托盘图标双击即可显示/隐藏。
 - 不打扰其他应用：面板显示时不抢占焦点；其他应用切到前台时，面板仍保持置顶可见。
+- 防捕获：面板默认调用 Windows 原生 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`，
+  OBS、系统截图与多数会议共享都抓不到这个悬浮面板（可在设置中关闭）。
+- 分类型回答：按提问类型切换回答骨架（问题定位 / 报错分析 / 代码讲解 / 翻译 / 总结 / 内容解释）。
+- 内容过滤：OCR 先按版面重建成行，再剔除菜单栏、按钮、时间戳等界面噪声。
+- 鼠标侧键：全局快捷键支持 `mouse4` / `mouse5` / `middle`，走低级鼠标钩子。
+- 冲突检测：设置里实时提示重复绑定，冲突时阻止保存。
+- 显示调节：字号、字体族、背景不透明度可调，面板上有一键「清晰」按钮。
+- 鼠标穿透：可选让点击落到下层窗口，面板只用于阅读。
 
 ## 快速开始
 
@@ -62,8 +70,23 @@ python -m venv .venv
 - `ocr_fallback`：视觉失败时是否回退到本地 OCR。
 - `auto_interval_sec`：自动模式截取间隔。
 - `panel_opacity`：面板背景不透明度（0.4–1.0）。
+- `protect_from_capture`：是否禁止录屏 / 截图捕获面板（默认 `true`）。依赖 Windows 10 2004+，
+  更老的系统会静默降级，面板照常显示。
+- `font_family` / `font_size`：回答区字体与字号（默认微软雅黑 UI / 13pt）。
+- `click_through`：鼠标穿透，开启后点击落到下层窗口（默认 `false`）。
 - `hotkeys`：四个全局快捷键。
 - `system_prompt`：助手提示词。
+
+### 快捷键写法
+
+修饰键用 `ctrl` / `alt` / `shift` / `win`，主键可以是字母、数字、`F1`–`F12`、
+`space` / `enter` / `tab` / `esc` 等，也可以是鼠标键 `mouse4`、`mouse5`、`middle`。
+组合写成 `ctrl+alt+a`、`ctrl+mouse4`。
+
+设置里点击快捷键按钮即可录制：按下想要的组合会自动填入，按 `Esc` 取消。
+鼠标侧键需要在录制状态下直接按侧键。
+
+两个快捷键绑定到同一组合时，设置面板会标红提示并阻止保存。
 
 ### 关于模型与视觉
 
@@ -74,6 +97,11 @@ python -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m screen_ask --selftest   # 截屏 + 识别 + 调用模型
+.\.venv\Scripts\python.exe tools\make_quiz_screens.py # 生成带标准答案的题目页
+.\.venv\Scripts\python.exe tools\make_leetcode_shots.py # 拉取真实算法题并渲染成 CSDN 风格页
+.\.venv\Scripts\python.exe tools\grade_quiz.py        # 题目页 + 真实网页判分
+.\.venv\Scripts\python.exe tools\grade_leetcode.py    # 算法题判分（思路 + 复杂度）
+.\.venv\Scripts\python.exe tools\probe_affinity.py     # 验证窗口防捕获 API
 .\.venv\Scripts\python.exe tools\probe_vision.py      # 探测各模型读图能力
 ```
 
@@ -91,13 +119,28 @@ screen_ask/
   app.py           主控：截屏→提问→后台调用→面板、托盘、自动模式
   ai.py            OpenAI Responses 客户端
   capture.py       截屏与窗口边界、图像哈希
+  winproc.py       Win32 窗口保护（SetWindowDisplayAffinity、鼠标穿透）
   ocr.py           本地 RapidOCR
-  hotkeys.py       Win32 全局快捷键
+  prompts.py       提问分类与分类型回答骨架
+  hotkeys.py       Win32 全局快捷键 + 鼠标侧键钩子
   config.py        配置加载/保存/预填
   qtutil.py        PIL→Qt 转换
   ui/              悬浮面板、区域框选、设置对话框
 tools/probe_vision.py  模型读图能力探测
+tools/probe_affinity.py  防捕获 API 验证
+tools/make_quiz_screens.py  生成题目页与真实网页截图（含标准答案）
+tools/make_leetcode_shots.py  拉取 LeetCode 真题并渲染为 CSDN 风格页
+tools/grade_quiz.py  端到端判分
+tools/grade_leetcode.py  算法题判分
 ```
+
+判分覆盖 5 张题目页（数学 / 英语 / 编程 / 化学 / 英文阅读，共 15 个采分点）和
+2 张真实浏览器渲染的网页。真实网页除了检查关键事实，还检查模型是否如实标注
+OCR 乱码段落，而不是硬编。
+
+算法题部分从 LeetCode 中国站拉取 5 道真题（两数之和、有效的括号、合并两个有序链表、
+爬楼梯、最长公共前缀），渲染成 CSDN 题解页的版式，检查回答是否点明最优解法
+（哈希表 / 栈 / 双指针 / 动态规划）和时间复杂度。
 
 ## 许可证
 

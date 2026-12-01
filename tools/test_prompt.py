@@ -14,7 +14,7 @@ def main() -> int:
     c = Config.load()
     client = AIClient(c["base_url"], c["api_key"], c["model"], 90)
     question = "已知函数 f(x) = x*x - 2*x - 3，求 f(x) 的最小值。"
-    print(client.ask("请回答屏幕中的题目。", c["system_prompt"], ocr_text=question, use_vision=False))
+    print(client.ask_ocr("请回答屏幕中的题目。", c["system_prompt"], question))
     return 0
 
 

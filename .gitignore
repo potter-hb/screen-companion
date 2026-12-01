@@ -5,3 +5,6 @@ config.json
 history.jsonl
 smoke.png
 captures/
+tools/quiz_shots/
+tools/web_shots/
+tools/leetcode_problems.json

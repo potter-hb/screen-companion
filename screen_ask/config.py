@@ -26,6 +26,10 @@ DEFAULTS = {
     "auto_interval_sec": 6,
     "auto_target": "active_window",
     "panel_opacity": 0.9,
+    "protect_from_capture": True,
+    "font_family": "",
+    "font_size": 13,
+    "click_through": False,
     "max_image_side": 1600,
     "request_timeout_sec": 120,
     "hotkeys": {

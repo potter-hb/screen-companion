@@ -54,12 +54,11 @@ class AskWorker(QThread):
     def _ask_ocr(self) -> str:
         if not ocr.available():
             raise AIError("当前模型不支持读图，且未安装本地 OCR（pip install rapidocr_onnxruntime）")
-        ocr_text = ocr.recognize(self.image)
-        if not ocr_text:
+        result = ocr.recognize(self.image)
+        if not result:
             raise AIError("本地 OCR 未识别到文字")
-        return self.client.ask(
-            self.question, self.system, image=None,
-            ocr_text=ocr_text, use_vision=False,
+        return self.client.ask_ocr(
+            self.question, self.system, result.content_text or result.text,
         )
 
 
@@ -95,7 +94,13 @@ class ScreenAskApp(QObject):
         self._auto_on = False
         self._current_question = ""
 
-        self.panel = AnswerPanel(config["panel_opacity"])
+        self.panel = AnswerPanel(
+            config["panel_opacity"],
+            config.get("font_family", ""),
+            int(config.get("font_size", 13)),
+        )
+        self.panel.set_capture_protection(bool(config.get("protect_from_capture", True)))
+        self.panel.set_click_through(bool(config.get("click_through", False)))
         self.panel.follow_up.connect(self.on_follow_up)
         self.panel.settings_clicked.connect(self.open_settings)
         self.panel.hide_clicked.connect(self.panel.hide)
@@ -108,6 +113,7 @@ class ScreenAskApp(QObject):
         self._build_tray()
 
     def start(self):
+        ocr.warmup()
         self.register_hotkeys()
         self.panel.set_status(
             f"区域提问 {self.config['hotkeys']['snip']} · 窗口提问 {self.config['hotkeys']['window']}"
@@ -130,9 +136,16 @@ class ScreenAskApp(QObject):
             "toggle_panel": self.toggle_panel,
             "toggle_auto": self.toggle_auto,
         }
-        failed = [hk[k] for k, fn in mapping.items() if not self.hotkeys.register(hk[k], fn)]
+        failed = [
+            hk[k] for k, fn in mapping.items()
+            if not self.hotkeys.register(hk[k], fn, k)
+        ]
         if failed:
-            self.panel.set_status("部分快捷键注册失败（可能被占用）：" + ", ".join(failed))
+            detail = "，".join(failed)
+            clash = self.hotkeys.conflicts()
+            if clash:
+                detail += "；冲突：" + "；".join(clash)
+            self.panel.set_status("部分快捷键注册失败（可能被占用）：" + detail)
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(_tray_icon(), self)
@@ -268,6 +281,12 @@ class ScreenAskApp(QObject):
             self.client = self._make_client()
             self.register_hotkeys()
             self.panel.set_opacity(self.config["panel_opacity"])
+            self.panel.set_font(
+                self.config.get("font_family", ""),
+                int(self.config.get("font_size", 13)),
+            )
+            self.panel.set_capture_protection(bool(self.config.get("protect_from_capture", True)))
+            self.panel.set_click_through(bool(self.config.get("click_through", False)))
             if self._auto_on:
                 self.auto_timer.start(int(self.config["auto_interval_sec"]) * 1000)
             self.panel.set_status("设置已保存")
