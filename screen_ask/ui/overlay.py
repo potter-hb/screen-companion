@@ -62,6 +62,7 @@ class AnswerPanel(QWidget):
     history_clicked = Signal()
     capture_clicked = Signal()
     analyze_clicked = Signal()
+    append_capture_clicked = Signal()
 
     def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 13):
         super().__init__()
@@ -72,6 +73,9 @@ class AnswerPanel(QWidget):
         self._font_size = font_size
         self._click_through = False
         self._hotkeys: dict[str, str] = {}
+        self._turns: list[dict] = []
+        self._index = -1
+        self._current_image = None
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -142,6 +146,40 @@ class AnswerPanel(QWidget):
             "a{color:#7fb2ff;}"
         )
         self.answer.setPlaceholderText("截取屏幕后，回答会显示在这里。")
+
+        # Navigation: thumbnail of the current turn plus previous / next.
+        nav = QHBoxLayout()
+        nav.setSpacing(4)
+        self.thumb_btn = QPushButton()
+        self.thumb_btn.setToolTip("点击放大截图")
+        self.thumb_btn.setCursor(Qt.PointingHandCursor)
+        self.thumb_btn.setFixedSize(76, 44)
+        self.thumb_btn.setStyleSheet(
+            "QPushButton{background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.10);"
+            "border-radius:3px;padding:0;}"
+            "QPushButton:hover{border:1px solid rgba(127,178,255,0.55);}"
+        )
+        self.thumb_btn.clicked.connect(self._show_full_image)
+        self.thumb_btn.hide()
+        nav.addWidget(self.thumb_btn)
+        self.page_label = QLabel("")
+        self.page_label.setStyleSheet("color:#7f8b9e;font-size:11px;")
+        nav.addWidget(self.page_label)
+        nav.addStretch(1)
+        self.btn_prev = QPushButton("‹")
+        self.btn_next = QPushButton("›")
+        for b, tip in ((self.btn_prev, "上一条回答"), (self.btn_next, "下一条回答")):
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setFixedSize(22, 22)
+            b.setStyleSheet(_ICON_BTN_STYLE)
+            b.hide()
+        self.btn_prev.clicked.connect(lambda: self.show_turn(self._index - 1))
+        self.btn_next.clicked.connect(lambda: self.show_turn(self._index + 1))
+        nav.addWidget(self.btn_prev)
+        nav.addWidget(self.btn_next)
+        root.addLayout(nav)
+
         root.addWidget(self.answer, 1)
 
         self.status = QLabel("就绪")
@@ -150,19 +188,23 @@ class AnswerPanel(QWidget):
 
         footer = QHBoxLayout()
         footer.setSpacing(6)
+        self.btn_append = QPushButton("补充截图")
+        self.btn_append.setToolTip("截图没截全？再截一张，接在当前会话里继续问")
         self.btn_analyze = QPushButton("分析报错")
         self.btn_analyze.setToolTip("重新读取当前画面，定位报错原因并给出修复步骤")
         self.btn_detail = QPushButton("补充细节")
         self.btn_detail.setToolTip("针对同一张截图，要求更详细、更展开的说明")
-        for b in (self.btn_analyze, self.btn_detail):
+        for b in (self.btn_append, self.btn_analyze, self.btn_detail):
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(_ACTION_BTN_STYLE)
             b.setFixedHeight(26)
+            b.setMinimumWidth(0)
+        self.btn_append.clicked.connect(self.append_capture_clicked)
         self.btn_analyze.clicked.connect(self.analyze_clicked)
         self.btn_detail.clicked.connect(self._ask_detail)
-        footer.addStretch(1)
-        footer.addWidget(self.btn_analyze)
-        footer.addWidget(self.btn_detail)
+        footer.addWidget(self.btn_append, 1)
+        footer.addWidget(self.btn_analyze, 1)
+        footer.addWidget(self.btn_detail, 1)
         root.addLayout(footer)
 
         # Free-text follow-up: type a question about the current screenshot.
@@ -283,6 +325,69 @@ class AnswerPanel(QWidget):
     def set_answer(self, markdown: str):
         self.answer.setMarkdown(markdown)
 
+    def add_turn(self, question: str, answer: str, thumb_path: str, image) -> None:
+        """Append a turn and jump to it, keeping earlier turns reachable."""
+        self._turns.append({
+            "question": question, "answer": answer,
+            "thumb": thumb_path, "image": image,
+        })
+        self.show_turn(len(self._turns) - 1)
+
+    def show_turn(self, index: int) -> None:
+        if not self._turns:
+            return
+        self._index = max(0, min(index, len(self._turns) - 1))
+        turn = self._turns[self._index]
+        self.answer.setMarkdown(turn["answer"])
+        self._current_image = turn.get("image")
+        self._set_thumbnail(turn.get("thumb"), turn.get("image"))
+        n = len(self._turns)
+        self.page_label.setText(f"{self._index + 1} / {n}" if n > 1 else "")
+        self.btn_prev.setVisible(n > 1)
+        self.btn_next.setVisible(n > 1)
+        self.btn_prev.setEnabled(self._index > 0)
+        self.btn_next.setEnabled(self._index < n - 1)
+
+    def _set_thumbnail(self, thumb_path: str, image) -> None:
+        from pathlib import Path
+
+        pm = None
+        if thumb_path and Path(thumb_path).exists():
+            pm = QPixmap(thumb_path)
+        if (pm is None or pm.isNull()) and image is not None:
+            buf = __import__("io").BytesIO()
+            image.convert("RGB").save(buf, format="JPEG", quality=85)
+            pm = QPixmap()
+            pm.loadFromData(buf.getvalue())
+        if pm is None or pm.isNull():
+            self.thumb_btn.hide()
+            return
+        scaled = pm.scaled(76, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.thumb_btn.setIcon(QIcon(scaled))
+        self.thumb_btn.setIconSize(scaled.size())
+        self.thumb_btn.show()
+
+    def _show_full_image(self):
+        if self._current_image is None:
+            return
+        from .preview import PreviewDialog
+
+        dlg = PreviewDialog(self._current_image, self)
+        dlg.exec()
+
+    def turn_count(self) -> int:
+        return len(self._turns)
+
+    def clear_turns(self) -> None:
+        self._turns = []
+        self._index = -1
+        self._current_image = None
+        self.answer.clear()
+        self.thumb_btn.hide()
+        self.page_label.setText("")
+        self.btn_prev.hide()
+        self.btn_next.hide()
+
     def set_status(self, text: str):
         self.status.setText(text)
 
@@ -296,11 +401,11 @@ class AnswerPanel(QWidget):
         path = QPainterPath()
         path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), 12, 12)
         alpha = int(max(0.0, min(1.0, self._bg_alpha)) * 255)
-        # Two passes: a nearly opaque base plus the user's alpha on top. This
-        # keeps the surface readable over busy backgrounds while still
-        # honouring the opacity slider.
-        base = int(alpha * 0.55)
-        p.fillPath(path, QColor(16, 18, 24, base))
+        # Two coats. The first is fully opaque but tinted dark, the second
+        # carries the user's alpha, so busy backgrounds stop bleeding through
+        # while the slider still has a visible effect.
+        base_alpha = int(255 * (1.0 - self._bg_alpha * 0.35))
+        p.fillPath(path, QColor(16, 18, 24, base_alpha))
         p.fillPath(path, QColor(24, 27, 34, alpha))
         p.setPen(QColor(255, 255, 255, 40))
         p.drawPath(path)

@@ -98,6 +98,9 @@ class ScreenAskApp(QObject):
         self._busy = False
         self._auto_on = False
         self._current_question = ""
+        self._session_id = history.new_session_id()
+        self._turn_no = 0
+        self._current_turns: list[dict] = []
 
         self.panel = AnswerPanel(
             config["panel_opacity"],
@@ -117,6 +120,7 @@ class ScreenAskApp(QObject):
         self.panel.history_clicked.connect(self.open_history)
         self.panel.capture_clicked.connect(self.do_snip)
         self.panel.analyze_clicked.connect(self.do_analyze_error)
+        self.panel.append_capture_clicked.connect(self.do_append_capture)
 
         self.hotkeys = HotkeyManager()
         self.auto_timer = QTimer(self)
@@ -171,11 +175,13 @@ class ScreenAskApp(QObject):
         self.act_auto.triggered.connect(self.toggle_auto)
         act_panel = QAction("显示/隐藏面板", self)
         act_panel.triggered.connect(self.toggle_panel)
+        act_history = QAction("会话记录", self)
+        act_history.triggered.connect(self.open_history)
         act_settings = QAction("设置", self)
         act_settings.triggered.connect(self.open_settings)
         act_quit = QAction("退出", self)
         act_quit.triggered.connect(self.quit)
-        for a in (act_snip, self.act_auto, act_panel, act_settings, act_quit):
+        for a in (act_snip, self.act_auto, act_panel, act_history, act_settings, act_quit):
             menu.addAction(a)
         self.tray.setContextMenu(menu)
         self.tray.setToolTip("ScreenCompanion AI 陪伴助手")
@@ -218,6 +224,22 @@ class ScreenAskApp(QObject):
             return
         self.ask_image(self._last_image, text)
 
+    def do_append_capture(self):
+        """Take another screenshot and ask about it in the same session.
+
+        Used when the first shot cut the problem off: the new capture is added
+        as a new turn instead of replacing what is on screen.
+        """
+        self.panel.hide()
+        QApplication.processEvents()
+        img = capture.grab_full()
+        self.panel.show()
+        self.panel.raise_()
+        self.ask_image(
+            img,
+            "这是补充的第二张截图，请结合前面的内容一起分析",
+        )
+
     def do_analyze_error(self):
         """Re-capture and analyse whatever error is on screen right now."""
         self.panel.hide()
@@ -232,8 +254,15 @@ class ScreenAskApp(QObject):
 
     def on_done(self, text):
         self._busy = False
-        history.append(self._current_question, text)
-        self.panel.set_answer(text)
+        self._turn_no += 1
+        thumb = history.save_thumbnail(self._last_image, self._session_id, self._turn_no)
+        history.append(self._session_id, self._current_question, text,
+                       thumb=thumb, turn=self._turn_no)
+        self.panel.add_turn(self._current_question, text, thumb, self._last_image)
+        self._current_turns.append({
+            "question": self._current_question, "answer": text,
+            "thumb": thumb, "image": self._last_image,
+        })
         self.panel.set_status("完成")
 
     def on_error(self, msg):
@@ -270,15 +299,22 @@ class ScreenAskApp(QObject):
             self.panel.raise_()
 
     def open_history(self):
-        from .ui.history import HistoryDialog
+        from .ui.history import SessionDialog
 
-        dlg = HistoryDialog(self.panel)
+        dlg = SessionDialog(self.panel)
         if dlg.exec() and dlg.chosen:
-            self.panel.set_answer(dlg.chosen.get("answer", ""))
-            self.panel.set_status("历史记录 " + dlg.chosen.get("time", ""))
+            self._session_id = dlg.chosen[0].get("session") or history.new_session_id()
+            self._turn_no = 0
+            self._current_turns = []
+            self.panel.clear_turns()
+            for t in dlg.chosen:
+                self._turn_no += 1
+                self.panel.add_turn(t.get("question", ""), t.get("answer", ""),
+                                    t.get("thumb", ""), None)
             self.panel.show()
             self.panel.raise_()
             self.panel.force_top()
+            self.panel.set_status("已载入历史会话")
 
     def open_settings(self):
         dlg = SettingsDialog(self.config, self.panel)
