@@ -14,6 +14,12 @@
 - 防捕获：面板默认调用 Windows 原生 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`，
   OBS、系统截图与多数会议共享都抓不到这个悬浮面板（可在设置中关闭）。
 - 分类型回答：按提问类型切换回答骨架（问题定位 / 报错分析 / 代码讲解 / 翻译 / 总结 / 内容解释）。
+- 思考过程可见：状态栏实时显示"正在识别文字 / 识别到 N 行 / 正在思考（Xs）"，
+  回答区只保留最终结果，过程不混进答案。
+- 会话管理：`⊕` 开新会话，`≣` 打开会话记录，按今天 / 昨天 / 日期分组，
+  可重命名按任务分类，双击载入整段历史继续翻看。
+- 无外壳模式：透明度滑块拖到 0，背景和边框完全消失，只留文字和控件，
+  文字带投影保证可读。
 - 内容过滤：OCR 先按版面重建成行，再剔除菜单栏、按钮、时间戳等界面噪声。
 - 鼠标侧键：全局快捷键支持 `mouse4` / `mouse5` / `middle`，走低级鼠标钩子。
 - 冲突检测：设置里实时提示重复绑定，冲突时阻止保存。
@@ -146,3 +152,26 @@ OCR 乱码段落，而不是硬编。
 ## 许可证
 
 MIT，见 `LICENSE`。
+
+## 打包与授权
+
+打包成单文件 exe（核心代码编译进包，不随包散落脚本）：
+
+```powershell
+.\.venv\Scripts\python.exe tools\build_release.py
+# 产物：dist\ScreenCompanion.exe
+```
+
+授权采用 Ed25519 离线签名激活码：
+
+- 私钥在 `tools/license_private.pem`（已 gitignore，**不会进包**），只在你手里。
+- 程序内只嵌公钥，能校验但不能伪造激活码。
+- 发码：`python tools/make_license.py --name 朋友A --days 30`，把输出的一串给朋友。
+- 朋友首次启动会看到激活框，粘贴激活码即可；到期后需新码。
+- 激活状态存在 exe 旁的 `license.dat`；设置面板里也能看到有效期和换码入口。
+
+首次生成密钥对：`python tools/make_license.py --init`，
+把打印的公钥填进 `screen_ask/license.py` 的 `PUBLIC_KEY_B64`。
+
+开发调试加 `--dev` 跳过激活闸门；`--version` 查看版本与授权状态
+（无控制台 exe 会同时写 `version_info.txt`）。

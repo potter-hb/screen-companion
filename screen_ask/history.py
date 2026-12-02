@@ -75,12 +75,16 @@ def sessions(limit: int = 100) -> list[dict]:
 
     grouped: dict[str, list[dict]] = {}
     order: list[str] = []
+    renames: dict[str, str] = {}
     for line in lines:
         try:
             rec = json.loads(line)
         except ValueError:
             continue
         sid = rec.get("session") or "unknown"
+        if rec.get("rename"):
+            renames[sid] = rec["rename"]
+            continue
         if sid not in grouped:
             grouped[sid] = []
             order.append(sid)
@@ -95,10 +99,44 @@ def sessions(limit: int = 100) -> list[dict]:
         out.append({
             "session": sid,
             "time": turns[0].get("time", ""),
-            "title": first_q[:60] or "(无标题)",
+            "title": renames.get(sid) or first_q[:60] or "(无标题)",
             "turns": turns,
         })
     return out
+
+
+def rename_session(session_id: str, title: str) -> None:
+    """Store a user-chosen label; later reads prefer it over the first question."""
+    record = {
+        "session": session_id,
+        "ts": time.time(),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "rename": title.strip()[:60],
+    }
+    try:
+        with HISTORY_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def day_label(time_text: str) -> str:
+    """'2026-12-02 13:36:14' -> '今天' / '昨天' / '12月1日'."""
+    import datetime
+
+    try:
+        d = datetime.datetime.strptime(time_text[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return "更早"
+    today = datetime.date.today()
+    delta = (today - d).days
+    if delta == 0:
+        return "今天"
+    if delta == 1:
+        return "昨天"
+    if delta < 7:
+        return f"{delta} 天前"
+    return f"{d.month}月{d.day}日"
 
 
 def load_session(session_id: str) -> list[dict]:

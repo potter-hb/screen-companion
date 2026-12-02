@@ -1,6 +1,8 @@
 """Application orchestration: capture -> ask -> floating answer, hotkeys, tray, auto mode."""
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -18,6 +20,7 @@ AUTO_QUESTION = "请概括当前屏幕的主要内容，指出关键信息；如
 class AskWorker(QThread):
     done = Signal(str)
     failed = Signal(str)
+    stage = Signal(str)
 
     def __init__(self, client, question, system, image, use_vision, ocr_fallback, max_side):
         super().__init__()
@@ -33,6 +36,7 @@ class AskWorker(QThread):
     def run(self):
         try:
             if self.use_vision:
+                self.stage.emit("正在发送截图给模型…")
                 try:
                     text = self.client.ask(
                         self.question, self.system, image=self.image,
@@ -53,6 +57,7 @@ class AskWorker(QThread):
     def _ask_ocr(self) -> str:
         if not ocr.available():
             raise AIError("当前模型不支持读图，且未安装本地 OCR（pip install rapidocr_onnxruntime）")
+        self.stage.emit("正在识别屏幕文字…")
         result = ocr.recognize(self.image)
         if not result:
             raise AIError("本地 OCR 未识别到文字")
@@ -62,6 +67,7 @@ class AskWorker(QThread):
                 "【上一张截图的文字】\n" + self.prior_text
                 + "\n\n【本次截图的文字】\n" + text
             )
+        self.stage.emit(f"识别到 {len(result.content_lines)} 行，正在思考…")
         return self.client.ask_ocr(
             self.question, self.system, text,
         )
@@ -129,10 +135,16 @@ class ScreenAskApp(QObject):
         self.panel.capture_clicked.connect(self.do_snip)
         self.panel.analyze_clicked.connect(self.do_analyze_error)
         self.panel.append_capture_clicked.connect(self.do_append_capture)
+        self.panel.new_session_clicked.connect(self.new_session)
 
         self.hotkeys = HotkeyManager()
         self.auto_timer = QTimer(self)
         self.auto_timer.timeout.connect(self.auto_tick)
+        self._stage_text = ""
+        self._stage_started = 0.0
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._tick_elapsed)
 
         self._build_tray()
 
@@ -185,11 +197,13 @@ class ScreenAskApp(QObject):
         act_panel.triggered.connect(self.toggle_panel)
         act_history = QAction("会话记录", self)
         act_history.triggered.connect(self.open_history)
+        act_new = QAction("新会话", self)
+        act_new.triggered.connect(self.new_session)
         act_settings = QAction("设置", self)
         act_settings.triggered.connect(self.open_settings)
         act_quit = QAction("退出", self)
         act_quit.triggered.connect(self.quit)
-        for a in (act_snip, self.act_auto, act_panel, act_history, act_settings, act_quit):
+        for a in (act_snip, act_new, self.act_auto, act_panel, act_history, act_settings, act_quit):
             menu.addAction(a)
         self.tray.setContextMenu(menu)
         self.tray.setToolTip("ScreenCompanion AI 陪伴助手")
@@ -224,9 +238,22 @@ class ScreenAskApp(QObject):
             int(self.config["max_image_side"]),
         )
         self._worker.prior_text = prior_text
+        self._worker.stage.connect(self._on_stage)
         self._worker.done.connect(self.on_done)
         self._worker.failed.connect(self.on_error)
         self._worker.start()
+        self._stage_text = "正在准备…"
+        self._stage_started = time.time()
+        self._elapsed_timer.start()
+
+    def _on_stage(self, text: str):
+        self._stage_text = text
+        self.panel.set_status(text)
+
+    def _tick_elapsed(self):
+        if self._busy and self._stage_text:
+            secs = int(time.time() - self._stage_started)
+            self.panel.set_status(f"{self._stage_text}（{secs}s）")
 
     def on_follow_up(self, text):
         if self._last_image is None:
@@ -274,6 +301,7 @@ class ScreenAskApp(QObject):
 
     def on_done(self, text):
         self._busy = False
+        self._elapsed_timer.stop()
         self.panel.set_origin("")
         self._turn_no += 1
         thumb = history.save_thumbnail(self._last_image, self._session_id, self._turn_no)
@@ -289,6 +317,7 @@ class ScreenAskApp(QObject):
 
     def on_error(self, msg):
         self._busy = False
+        self._elapsed_timer.stop()
         self.panel.set_answer(f"**出错了**\n\n{msg}")
         self.panel.set_status("出错")
 
@@ -319,6 +348,20 @@ class ScreenAskApp(QObject):
         else:
             self.panel.show()
             self.panel.raise_()
+
+    def new_session(self):
+        """Start a fresh conversation; previous turns stay in the history."""
+        if self._busy:
+            self.panel.set_status("上一个问题还在回答中…")
+            return
+        self._session_id = history.new_session_id()
+        self._turn_no = 0
+        self._current_turns = []
+        self._last_image = None
+        self.panel.clear_turns()
+        self.panel.set_status("已开启新会话")
+        self.panel.show()
+        self.panel.raise_()
 
     def open_history(self):
         from .ui.history import SessionDialog

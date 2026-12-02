@@ -28,6 +28,21 @@ _ACTION_BTN_STYLE = (
     "QPushButton:pressed{background:rgba(255,255,255,0.20);}"
 )
 
+_ACTION_BTN_STYLE_CLEAR = (
+    "QPushButton{color:#e8ecf3;background:transparent;"
+    "border:1px solid rgba(255,255,255,0.18);border-radius:4px;"
+    "padding:4px 10px;font-size:12px;}"
+    "QPushButton:hover{background:rgba(0,0,0,0.35);color:#ffffff;}"
+)
+
+_HINTS_STYLE = (
+    "QLabel{color:#7f8b9e;font-size:11px;background:rgba(255,255,255,0.04);"
+    "border-radius:4px;padding:3px 6px;}"
+)
+_HINTS_STYLE_CLEAR = (
+    "QLabel{color:#cfd6e2;font-size:11px;background:transparent;padding:3px 6px;}"
+)
+
 
 def _pretty(combo: str) -> str:
     """'ctrl+alt+a' -> 'Ctrl+Alt+A' for display."""
@@ -154,6 +169,7 @@ class AnswerPanel(QWidget):
     capture_clicked = Signal()
     analyze_clicked = Signal()
     append_capture_clicked = Signal()
+    new_session_clicked = Signal()
 
     def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 12):
         super().__init__()
@@ -198,8 +214,15 @@ class AnswerPanel(QWidget):
         btn_capture.setStyleSheet(_ICON_BTN_STYLE)
         btn_capture.clicked.connect(self.capture_clicked)
         hl.addWidget(btn_capture)
+        btn_new = QPushButton("⊕")
+        btn_new.setCursor(Qt.PointingHandCursor)
+        btn_new.setToolTip("开启新会话（当前会话已保存，可在 ≣ 里翻回）")
+        btn_new.setFixedSize(24, 24)
+        btn_new.setStyleSheet(_ICON_BTN_STYLE)
+        btn_new.clicked.connect(self.new_session_clicked)
+        hl.addWidget(btn_new)
         self.opacity_slider = QSlider(Qt.Horizontal)
-        self.opacity_slider.setRange(40, 100)
+        self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(int(self._bg_alpha * 100))
         self.opacity_slider.setFixedWidth(64)
         self.opacity_slider.setToolTip("背景不透明度")
@@ -228,10 +251,7 @@ class AnswerPanel(QWidget):
         # opening settings.
         self.hints = QLabel()
         self.hints.setWordWrap(True)
-        self.hints.setStyleSheet(
-            "QLabel{color:#7f8b9e;font-size:11px;background:rgba(255,255,255,0.04);"
-            "border-radius:4px;padding:3px 6px;}"
-        )
+        self.hints.setStyleSheet(_HINTS_STYLE)
         root.addWidget(self.hints)
 
         self.answer = QTextBrowser()
@@ -241,8 +261,16 @@ class AnswerPanel(QWidget):
         )
         self._apply_font()
         self.answer.document().setDefaultStyleSheet(
-            "code{background:rgba(255,255,255,0.12);padding:1px 4px;border-radius:4px;}"
-            "pre{background:rgba(0,0,0,0.35);padding:8px;border-radius:6px;}"
+            "h1{font-size:17px;color:#9cc4ff;margin:10px 0 6px 0;}"
+            "h2{font-size:15px;color:#9cc4ff;margin:10px 0 6px 0;}"
+            "h3{font-size:13px;color:#b9d4ff;margin:8px 0 4px 0;}"
+            "p{margin:4px 0;}"
+            "li{margin:2px 0;}"
+            "pre{background:rgba(0,0,0,0.45);padding:8px;border-radius:6px;"
+            "font-family:'Consolas','Courier New',monospace;font-size:12px;}"
+            "code{background:rgba(255,255,255,0.12);padding:1px 4px;border-radius:4px;"
+            "font-family:'Consolas','Courier New',monospace;}"
+            "blockquote{color:#9aa3b2;margin-left:10px;}"
             "a{color:#7fb2ff;}"
         )
         self.answer.setPlaceholderText("截取屏幕后，回答会显示在这里。")
@@ -404,6 +432,31 @@ class AnswerPanel(QWidget):
         self.btn_prev.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
         self.btn_next.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
         self.btn_hide.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
+        # With little or no shell behind it, text needs its own contrast.
+        # A soft dark shadow keeps it readable over any desktop content.
+        if self._bg_alpha < 0.5:
+            from PySide6.QtWidgets import QGraphicsDropShadowEffect
+            from PySide6.QtGui import QColor as _QC
+
+            if self.answer.graphicsEffect() is None:
+                fx = QGraphicsDropShadowEffect(self.answer)
+                fx.setBlurRadius(6)
+                fx.setOffset(0, 1)
+                fx.setColor(_QC(0, 0, 0, 220))
+                self.answer.setGraphicsEffect(fx)
+        else:
+            self.answer.setGraphicsEffect(None)
+        self._apply_shell_mode()
+
+    def _apply_shell_mode(self) -> None:
+        """At zero opacity the shell is gone; strip child backgrounds too."""
+        if not hasattr(self, "btn_append"):
+            return
+        clear = self._bg_alpha <= 0.02
+        self.hints.setStyleSheet(_HINTS_STYLE_CLEAR if clear else _HINTS_STYLE)
+        style = _ACTION_BTN_STYLE_CLEAR if clear else _ACTION_BTN_STYLE
+        for b in (self.btn_append, self.btn_analyze, self.btn_detail, self.btn_ask):
+            b.setStyleSheet(style)
 
     def opacity(self) -> float:
         return self._bg_alpha
@@ -452,6 +505,24 @@ class AnswerPanel(QWidget):
 
     def set_answer(self, markdown: str):
         self.answer.setMarkdown(markdown)
+        self._format_tables()
+
+    def _format_tables(self) -> None:
+        """Qt markdown tables render borderless; give them a light grid."""
+        from PySide6.QtGui import QColor, QTextTable
+
+        def walk(frame):
+            for child in frame.childFrames():
+                if isinstance(child, QTextTable):
+                    fmt = child.format()
+                    fmt.setBorder(1)
+                    fmt.setBorderBrush(QColor(255, 255, 255, 60))
+                    fmt.setCellPadding(6)
+                    fmt.setCellSpacing(0)
+                    child.setFormat(fmt)
+                walk(child)
+
+        walk(self.answer.document().rootFrame())
 
     def add_turn(self, question: str, answer: str, thumb_path: str, image) -> None:
         """Append a turn and jump to it, keeping earlier turns reachable."""
@@ -482,7 +553,7 @@ class AnswerPanel(QWidget):
             return
         self._index = max(0, min(index, len(self._turns) - 1))
         turn = self._turns[self._index]
-        self.answer.setMarkdown(turn["answer"])
+        self.set_answer(turn["answer"])
         self._current_image = turn.get("image")
         self._set_thumbnail(turn.get("thumb"), turn.get("image"))
         n = len(self._turns)
@@ -586,11 +657,13 @@ class AnswerPanel(QWidget):
         return None
 
     def paintEvent(self, ev):
+        alpha = int(max(0.0, min(1.0, self._bg_alpha)) * 255)
+        if alpha <= 0:
+            return  # shell-less mode: no background, no border at all
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         path = QPainterPath()
         path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), 12, 12)
-        alpha = int(max(0.0, min(1.0, self._bg_alpha)) * 255)
         # Background only. Text is drawn by the child widgets with their own
         # opaque colours, so a low alpha gives a see-through panel that is
         # still readable.

@@ -72,6 +72,19 @@ def main() -> int:
     if "--selftest" in sys.argv:
         from .selftest import run
         return run()
+    if "--version" in sys.argv:
+        from . import license
+        from .config import PROJECT_ROOT
+        ok, info = license.status()
+        state = f"activated for {info['name']} until {info['exp']}" if ok else str(info)
+        line = f"ScreenCompanion 1.0 | data={PROJECT_ROOT} | license: {state}"
+        print(line)
+        # a --noconsole exe has no stdout; also drop a file next to the exe
+        try:
+            (PROJECT_ROOT / "version_info.txt").write_text(line, encoding="utf-8")
+        except OSError:
+            pass
+        return 0
     if "--smoke" in sys.argv:
         pass  # smoke runs may be launched by tests; allow it through
     elif not _acquire_singleton():
@@ -86,6 +99,14 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("ScreenCompanion")
     app.setQuitOnLastWindowClosed(False)
+    if not any(f in sys.argv for f in ("--dev", "--smoke", "--selftest")):
+        from . import license
+        from .ui.activate import ActivateDialog
+        ok, _info = license.status()
+        if not ok:
+            dlg = ActivateDialog()
+            if not dlg.exec():
+                return 0
     cfg = Config.load()
     cfg.save()
     instance = ScreenAskApp(cfg)

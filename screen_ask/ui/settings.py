@@ -234,6 +234,20 @@ class SettingsDialog(QDialog):
             edit.changed.connect(lambda _=None: self._check_conflicts())
         layout.addWidget(hk_box)
 
+        lic_box = QGroupBox("授权")
+        lic_row = QHBoxLayout(lic_box)
+        from .. import license as _lic
+        ok, info = _lic.status()
+        self.lic_label = QLabel(
+            f"已激活：{info['name']}，有效期至 {info['exp']}" if ok else f"未激活（{info}）"
+        )
+        self.lic_label.setWordWrap(True)
+        lic_row.addWidget(self.lic_label, 1)
+        btn_lic = QPushButton("输入激活码")
+        btn_lic.clicked.connect(self._open_activate)
+        lic_row.addWidget(btn_lic)
+        layout.addWidget(lic_box)
+
         prompt_box = QGroupBox("助手提示词")
         pv = QVBoxLayout(prompt_box)
         self.prompt = QPlainTextEdit()
@@ -269,6 +283,17 @@ class SettingsDialog(QDialog):
         self.hk_auto.set_combo(hk["toggle_auto"])
         self.prompt.setPlainText(c["system_prompt"])
         self._check_conflicts()
+
+    def _open_activate(self):
+        from .activate import ActivateDialog
+        from .. import license as _lic
+
+        dlg = ActivateDialog(self)
+        if dlg.exec():
+            ok, info = _lic.status()
+            self.lic_label.setText(
+                f"已激活：{info['name']}，有效期至 {info['exp']}" if ok else f"未激活（{info}）"
+            )
 
     def _check_conflicts(self):
         edits = [

@@ -8,3 +8,9 @@ captures/
 tools/quiz_shots/
 tools/web_shots/
 tools/leetcode_problems.json
+tools/license_private.pem
+license.dat
+build/
+dist/
+build/*.spec
+!tools/release.spec

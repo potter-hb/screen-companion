@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QDialog, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
     QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -40,16 +40,27 @@ class SessionDialog(QDialog):
 
         row = QHBoxLayout()
         row.addStretch(1)
+        btn_rename = QPushButton("重命名")
+        btn_rename.clicked.connect(self._rename)
         btn_open = QPushButton("打开会话")
         btn_open.clicked.connect(self._open)
         btn_close = QPushButton("关闭")
         btn_close.clicked.connect(self.reject)
+        row.addWidget(btn_rename)
         row.addWidget(btn_open)
         row.addWidget(btn_close)
         layout.addLayout(row)
 
         self._sessions = history.sessions()
+        last_day = None
         for s in self._sessions:
+            day = history.day_label(s["time"])
+            if day != last_day:
+                header = QListWidgetItem(f"── {day} ──")
+                header.setFlags(Qt.NoItemFlags)
+                header.setForeground(Qt.gray)
+                self.list.addItem(header)
+                last_day = day
             label = f"{s['time']}  ·  {len(s['turns'])} 轮\n{s['title']}"
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, s)
@@ -88,6 +99,21 @@ class SessionDialog(QDialog):
         if s:
             self.chosen = s["turns"]
             self.accept()
+
+    def _rename(self):
+        item = self.list.currentItem()
+        if not item:
+            return
+        s = item.data(Qt.UserRole)
+        if not s:
+            return
+        title, ok = QInputDialog.getText(
+            self, "重命名会话", "给这个会话起个名字（按任务分类）：", text=s["title"]
+        )
+        if ok and title.strip():
+            history.rename_session(s["session"], title)
+            s["title"] = title.strip()[:60]
+            item.setText(f"{s['time']}  ·  {len(s['turns'])} 轮\n{s['title']}")
 
 
 def _icon_scaled(pm: QPixmap, w: int, h: int):
