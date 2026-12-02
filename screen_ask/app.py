@@ -11,7 +11,7 @@ from .hotkeys import HotkeyManager
 from .ui.overlay import AnswerPanel
 from .ui.settings import SettingsDialog
 
-DEFAULT_QUESTION = "请阅读这张屏幕截图，解释其中的内容并给出清晰、准确的中文说明。"
+DEFAULT_QUESTION = "屏幕上是什么题？请直接作答。"
 AUTO_QUESTION = "请概括当前屏幕的主要内容，指出关键信息；如有代码或错误信息，请解释。"
 
 
@@ -56,7 +56,7 @@ class AskWorker(QThread):
         result = ocr.recognize(self.image)
         if not result:
             raise AIError("本地 OCR 未识别到文字")
-        text = result.content_text or result.text
+        text = result.focused_text or result.content_text or result.text
         if self.prior_text:
             text = (
                 "【上一张截图的文字】\n" + self.prior_text
@@ -113,7 +113,7 @@ class ScreenAskApp(QObject):
         self.panel = AnswerPanel(
             config["panel_opacity"],
             config.get("font_family", ""),
-            int(config.get("font_size", 13)),
+            int(config.get("font_size", 12)),
         )
         from pathlib import Path
 
@@ -246,7 +246,7 @@ class ScreenAskApp(QObject):
             try:
                 if prev.get("image") is not None:
                     res = ocr.recognize(prev["image"])
-                    prior = res.content_text or res.text
+                    prior = res.focused_text or res.content_text or res.text
             except Exception:
                 prior = ""
         self.panel.hide()
@@ -348,7 +348,7 @@ class ScreenAskApp(QObject):
             self.panel.set_opacity(self.config["panel_opacity"])
             self.panel.set_font(
                 self.config.get("font_family", ""),
-                int(self.config.get("font_size", 13)),
+                int(self.config.get("font_size", 12)),
             )
             self.panel.set_capture_protection(bool(self.config.get("protect_from_capture", True)))
             self.panel.set_click_through(bool(self.config.get("click_through", False)))

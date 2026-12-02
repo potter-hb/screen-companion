@@ -81,6 +81,58 @@ class OcrResult:
         # to the raw lines so the model still has something to reason about.
         return "\n".join(ln.text for ln in (lines or self.lines))
 
+    @property
+    def focused_text(self) -> str:
+        """Lines weighted toward the middle of the frame, top chrome dropped.
+
+        A full-screen capture is mostly browser chrome, toolbars and sidebars.
+        Scoring each line by how close it sits to the centre keeps the actual
+        subject (a question, an error, a document) and drops the rest.
+        """
+        lines = self.content_lines or list(self.lines)
+        if not lines:
+            return ""
+        if not self.width or not self.height:
+            return "\n".join(ln.text for ln in lines)
+
+        cx, cy = self.width / 2.0, self.height / 2.0
+        scored = []
+        for ln in lines:
+            lx = ln.left
+            ly = ln.top + ln.height / 2.0
+            # distance from centre, normalised to 0..1
+            dx = abs(lx - cx) / (self.width / 2.0)
+            dy = abs(ly - cy) / (self.height / 2.0)
+            dist = min(1.0, (dx * dx + dy * dy) ** 0.5 / 1.414)
+            # longer lines are usually the real content, not labels
+            length_bonus = min(0.35, len(ln.text) / 120.0)
+            score = (1.0 - dist) + length_bonus
+            scored.append((score, ln))
+
+        scored.sort(key=lambda p: p[0], reverse=True)
+        keep = max(4, int(len(scored) * 0.55))
+        kept = {id(ln) for _, ln in scored[:keep]}
+        ordered = [ln for ln in lines if id(ln) in kept]
+        # Strip bare numbering that leaked in from sidebars (答题卡 1-22).
+        cleaned = [_strip_trailing_numbers(ln.text) for ln in ordered]
+        cleaned = [t for t in cleaned if t.strip() and not _is_bare_numbers(t)]
+        return "\n".join(cleaned)
+
+
+_TRAILING_NUMS = re.compile(r"(?:\s+\d{1,2})+$")
+
+
+def _strip_trailing_numbers(text: str) -> str:
+    """'B.均匀分布  10' -> 'B.均匀分布'."""
+    if _TRAILING_NUMS.search(text) and len(text) > 8:
+        return _TRAILING_NUMS.sub("", text).rstrip()
+    return text
+
+
+def _is_bare_numbers(text: str) -> bool:
+    """True for lines that are only digits and separators."""
+    return bool(re.fullmatch(r"[\d\s,，、.]+", text.strip()))
+
 def _is_chrome(text: str) -> bool:
     cleaned = text.strip(" :：·|丨-—")
     if not cleaned:

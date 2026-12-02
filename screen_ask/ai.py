@@ -43,7 +43,7 @@ class AIClient:
 
     def ask_ocr(self, question: str, system_prompt: str, ocr_text: str) -> str:
         """Ask over already-recognised text, applying the style scaffold."""
-        style = classify(question)
+        style = classify(question, ocr_text)
         instruction = _with_style(system_prompt, style)
         text = f"{question.strip()}\n\n[屏幕识别文字]\n{ocr_text.strip()}"
         return self._post(instruction, [

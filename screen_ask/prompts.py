@@ -73,6 +73,41 @@ STYLES: dict[str, AnswerStyle] = {
         "4. **可操作的补充**：如果要做，具体怎么做。\n"
         "篇幅可以比上一轮长，但每一句都要有信息量。",
     ),
+    "choice": AnswerStyle(
+        "choice", "选择题",
+        "屏幕上是一道选择题。直接给答案，不要铺垫：\n"
+        "1. **答案**：先写出正确选项的字母和内容，一行。\n"
+        "2. **参考**：两三句说明为什么选它，点出关键判断依据。\n"
+        "3. 其他选项为什么不选，一句话带过即可，不用逐个展开。\n"
+        "不要描述网页、浏览器标签、答题卡、倒计时这些界面元素，只谈题目本身。",
+    ),
+    "blank": AnswerStyle(
+        "blank", "填空题",
+        "屏幕上是一道填空题。直接给答案，不要铺垫：\n"
+        "1. **答案**：先写出应该填入的内容。\n"
+        "2. **参考**：两三句说明是怎么算出来或推出来的。\n"
+        "如果有多个空，按顺序标清楚。不要描述界面元素。",
+    ),
+    "essay": AnswerStyle(
+        "essay", "分析论述题",
+        "屏幕上是一道分析题或论述题，用户后面很可能继续追问。\n"
+        "按这个顺序回答：\n"
+        "1. **核心观点**：先给一句话结论。\n"
+        "2. **分点展开**：3-5 个要点，每个要点有论据或例子。\n"
+        "3. **边界与例外**：什么情况下结论不成立。\n"
+        "4. **可以继续追问的方向**：列出用户可能想深入的角度。\n"
+        "结构要清楚，方便后面逐点展开。",
+    ),
+    "coding": AnswerStyle(
+        "coding", "代码题",
+        "屏幕上是一道编程题，用户可能会贴报错回来继续修。\n"
+        "按这个顺序回答：\n"
+        "1. **思路**：两三句话说明解法和关键数据结构。\n"
+        "2. **代码**：给完整可运行的实现，注明语言。\n"
+        "3. **复杂度**：时间和空间。\n"
+        "4. **易错点**：边界条件、常见坑。\n"
+        "如果截图里已经有报错信息，优先分析报错并给修正后的代码。",
+    ),
 }
 
 DEFAULT_STYLE = STYLES["explain"]
@@ -100,17 +135,59 @@ _DETAIL_PATTERN = re.compile(
     r"展开|更详细|详细.*说|再详细|详细一点|详细些|补充.*细节|再具体|深入", re.I
 )
 
+_EXAM_PATTERN = re.compile(
+    r"答题|做题|这道题|题目|考试|笔试|单选|多选|填空|判断题", re.I
+)
+# A generic "what is on screen" question must not be claimed by the generic
+# explanation rule; the screenshot markers should decide instead.
+_GENERIC_ASK = re.compile(
+    r"^(屏幕上|画面上|这张图|这个图|截图).*(是什么|有什么|什么题|什么内容)|"
+    r"是什么题|请直接作答|请作答|直接作答", re.I
+)
+_CHOICE_PATTERN = re.compile(r"单选|多选|选择题|选项", re.I)
+_BLANK_PATTERN = re.compile(r"填空", re.I)
+_ESSAY_PATTERN = re.compile(r"论述|分析题|简答|谈谈|如何看待", re.I)
+_CODING_PATTERN = re.compile(r"编程题|算法题|代码题|实现.*函数|写.*代码", re.I)
 
-def classify(question: str) -> AnswerStyle:
-    """Pick the answer skeleton from the user's wording."""
+
+def classify(question: str, screen_text: str = "") -> AnswerStyle:
+    """Pick the answer skeleton from the question and what is on screen.
+
+    The user's wording wins when it names a type. Otherwise the recognised
+    text decides, since an exam page carries its own markers (单选题, 填空题).
+    """
     text = (question or "").strip()
-    if not text:
-        return DEFAULT_STYLE
+    generic = bool(_GENERIC_ASK.search(text))
     if _DETAIL_PATTERN.search(text):
         return STYLES["detail"]
-    for key, pattern in _PATTERNS:
-        if pattern.search(text):
-            return STYLES[key]
+    if _BLANK_PATTERN.search(text):
+        return STYLES["blank"]
+    if _ESSAY_PATTERN.search(text):
+        return STYLES["essay"]
+    if _CODING_PATTERN.search(text):
+        return STYLES["coding"]
+
+    # Explicit intent in the question beats markers on screen.
+    if not generic:
+        for key, pattern in _PATTERNS:
+            if pattern.search(text):
+                return STYLES[key]
+
+    # Fall back to markers in the screenshot itself.
+    screen = (screen_text or "")[:4000]
+    if _CHOICE_PATTERN.search(text) or _CHOICE_PATTERN.search(screen):
+        return STYLES["choice"]
+    if "A." in screen or "A、" in screen:
+        return STYLES["choice"]
+
+    if _BLANK_PATTERN.search(screen) or "____" in screen:
+        return STYLES["blank"]
+    if _ESSAY_PATTERN.search(screen):
+        return STYLES["essay"]
+    if _CODING_PATTERN.search(screen) or "def " in screen or "示例输入" in screen:
+        return STYLES["coding"]
+    if _EXAM_PATTERN.search(screen):
+        return STYLES["choice"]
     return DEFAULT_STYLE
 
 

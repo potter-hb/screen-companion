@@ -64,7 +64,7 @@ class AnswerPanel(QWidget):
     analyze_clicked = Signal()
     append_capture_clicked = Signal()
 
-    def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 13):
+    def __init__(self, opacity: float = 0.9, font_family: str = "", font_size: int = 12):
         super().__init__()
         self._bg_alpha = opacity
         self._placed = False
@@ -82,7 +82,7 @@ class AnswerPanel(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setMinimumSize(360, 260)
-        self.resize(460, 560)
+        self.resize(520, 600)
         self._build()
 
     def _build(self):
