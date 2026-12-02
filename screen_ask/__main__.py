@@ -24,14 +24,10 @@ def main() -> int:
         from PySide6.QtCore import QTimer
         from . import capture
         from .config import PROJECT_ROOT
-        from .qtutil import pil_to_pixmap
-
-        region = capture.grab_full().crop((0, 0, 640, 360))
-        instance.panel.set_preview(pil_to_pixmap(region))
         instance.panel.set_answer(
-            "## 示例回答\n\n这是 **ScreenAsk** 的悬浮回答面板。\n\n"
-            "- 半透明背景，文字清晰\n- 置顶悬浮，可拖动\n- 支持追问与复制\n\n"
-            "`Ctrl+Alt+A` 框选屏幕任意区域提问。"
+            "## 示例回答\n\n这是 **ScreenCompanion** 的悬浮回答面板。\n\n"
+            "- 半透明背景，文字清晰\n- 置顶悬浮，可拖动\n- 底部可直接输入追问\n\n"
+            "`Ctrl+Alt+A` 全屏识别，`Ctrl+Alt+F` 跳到输入框。"
         )
         instance.panel.set_status("自检截图模式")
 
@@ -40,18 +36,6 @@ def main() -> int:
             app.quit()
 
         QTimer.singleShot(1800, snap)
-    if "--smoke-snip" in sys.argv:
-        from PySide6.QtCore import QTimer
-        from . import capture
-        from .config import PROJECT_ROOT
-
-        instance.do_snip()
-
-        def snap_snip():
-            capture.grab_full().save(str(PROJECT_ROOT / "smoke_snip.png"))
-            app.quit()
-
-        QTimer.singleShot(1500, snap_snip)
     return app.exec()
 
 

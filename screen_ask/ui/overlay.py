@@ -6,7 +6,7 @@ import ctypes
 from PySide6.QtCore import Qt, Signal, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QPushButton,
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QSizeGrip, QSlider, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -130,13 +130,6 @@ class AnswerPanel(QWidget):
         )
         root.addWidget(self.hints)
 
-        self.preview = QLabel()
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMaximumHeight(150)
-        self.preview.setStyleSheet("background:rgba(0,0,0,0.25);border-radius:6px;")
-        self.preview.hide()
-        root.addWidget(self.preview)
-
         self.answer = QTextBrowser()
         self.answer.setOpenExternalLinks(False)
         self.answer.setStyleSheet(
@@ -172,6 +165,28 @@ class AnswerPanel(QWidget):
         footer.addWidget(self.btn_detail)
         root.addLayout(footer)
 
+        # Free-text follow-up: type a question about the current screenshot.
+        ask_row = QHBoxLayout()
+        ask_row.setSpacing(6)
+        self.ask_input = QLineEdit()
+        self.ask_input.setPlaceholderText("针对当前截图输入问题，回车发送…")
+        self.ask_input.setStyleSheet(
+            "QLineEdit{background:rgba(255,255,255,0.07);color:#eef1f6;"
+            "border:1px solid rgba(255,255,255,0.10);border-radius:4px;"
+            "padding:5px 8px;font-size:12px;}"
+            "QLineEdit:focus{border:1px solid rgba(127,178,255,0.55);"
+            "background:rgba(255,255,255,0.10);}"
+        )
+        self.ask_input.returnPressed.connect(self._emit_ask)
+        self.btn_ask = QPushButton("发送")
+        self.btn_ask.setCursor(Qt.PointingHandCursor)
+        self.btn_ask.setStyleSheet(_ACTION_BTN_STYLE)
+        self.btn_ask.setFixedHeight(26)
+        self.btn_ask.clicked.connect(self._emit_ask)
+        ask_row.addWidget(self.ask_input, 1)
+        ask_row.addWidget(self.btn_ask)
+        root.addLayout(ask_row)
+
         self.grip = QSizeGrip(self)
         self.grip.setFixedSize(12, 12)
         grip_row = QHBoxLayout()
@@ -189,8 +204,22 @@ class AnswerPanel(QWidget):
 
         self.hints.setText(
             f"识别 {show('snip')}   隐藏 {show('toggle_panel')}   "
-            f"自动 {show('toggle_auto')}"
+            f"输入 {show('focus_input')}   自动 {show('toggle_auto')}"
         )
+
+    def _emit_ask(self):
+        text = self.ask_input.text().strip()
+        if text:
+            self.ask_input.clear()
+            self.follow_up.emit(text)
+
+    def focus_input(self):
+        """Jump to the question box so the user can type immediately."""
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.ask_input.setFocus()
+        self.ask_input.selectAll()
 
     def _ask_detail(self):
         self.follow_up.emit(
@@ -258,16 +287,8 @@ class AnswerPanel(QWidget):
         self.status.setText(text)
 
     def set_preview(self, pixmap: QPixmap | None):
-        if pixmap is None or pixmap.isNull():
-            self.preview.hide()
-            return
-        scaled = pixmap.scaledToWidth(
-            max(200, self.width() - 40), Qt.SmoothTransformation
-        )
-        if scaled.height() > 150:
-            scaled = scaled.scaledToHeight(150, Qt.SmoothTransformation)
-        self.preview.setPixmap(scaled)
-        self.preview.show()
+        """Kept for API compatibility; the thumbnail is no longer shown."""
+        return None
 
     def paintEvent(self, ev):
         p = QPainter(self)

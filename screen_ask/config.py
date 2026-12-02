@@ -35,6 +35,7 @@ DEFAULTS = {
     "hotkeys": {
         "snip": "ctrl+alt+a",
         "toggle_panel": "ctrl+alt+q",
+        "focus_input": "ctrl+alt+f",
         "toggle_auto": "ctrl+alt+z",
     },
 }

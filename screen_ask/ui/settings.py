@@ -220,15 +220,17 @@ class SettingsDialog(QDialog):
         hk_form.addRow(hint)
         self.hk_snip = HotkeyEdit()
         self.hk_panel = HotkeyEdit()
+        self.hk_input = HotkeyEdit()
         self.hk_auto = HotkeyEdit()
         hk_form.addRow("全屏识别", self.hk_snip)
         hk_form.addRow("显示/隐藏面板", self.hk_panel)
+        hk_form.addRow("跳到输入框", self.hk_input)
         hk_form.addRow("开关自动模式", self.hk_auto)
         self.hk_conflict = QLabel("")
         self.hk_conflict.setWordWrap(True)
         self.hk_conflict.setStyleSheet("color:#ff8a80;font-size:12px;")
         hk_form.addRow(self.hk_conflict)
-        for edit in (self.hk_snip, self.hk_panel, self.hk_auto):
+        for edit in (self.hk_snip, self.hk_panel, self.hk_input, self.hk_auto):
             edit.changed.connect(lambda _=None: self._check_conflicts())
         layout.addWidget(hk_box)
 
@@ -263,6 +265,7 @@ class SettingsDialog(QDialog):
         hk = c["hotkeys"]
         self.hk_snip.set_combo(hk["snip"])
         self.hk_panel.set_combo(hk["toggle_panel"])
+        self.hk_input.set_combo(hk.get("focus_input", "ctrl+alt+f"))
         self.hk_auto.set_combo(hk["toggle_auto"])
         self.prompt.setPlainText(c["system_prompt"])
         self._check_conflicts()
@@ -271,6 +274,7 @@ class SettingsDialog(QDialog):
         edits = [
             ("全屏识别", self.hk_snip),
             ("显示/隐藏面板", self.hk_panel),
+            ("跳到输入框", self.hk_input),
             ("开关自动模式", self.hk_auto),
         ]
         seen: dict[str, str] = {}
@@ -305,6 +309,7 @@ class SettingsDialog(QDialog):
         c["hotkeys"] = {
             "snip": self.hk_snip.combo(),
             "toggle_panel": self.hk_panel.combo(),
+            "focus_input": self.hk_input.combo(),
             "toggle_auto": self.hk_auto.combo(),
         }
         if self.hk_conflict.text():

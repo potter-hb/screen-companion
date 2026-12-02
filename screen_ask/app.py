@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import capture, history, ocr
 from .ai import AIClient, AIError
 from .hotkeys import HotkeyManager
-from .qtutil import pil_to_pixmap
 from .ui.overlay import AnswerPanel
 from .ui.settings import SettingsDialog
 
@@ -147,6 +146,7 @@ class ScreenAskApp(QObject):
         mapping = {
             "snip": self.do_snip,
             "toggle_panel": self.toggle_panel,
+            "focus_input": self.panel.focus_input,
             "toggle_auto": self.toggle_auto,
         }
         self.panel.set_hotkeys(hk)
@@ -199,9 +199,8 @@ class ScreenAskApp(QObject):
         self._last_image = img
         self._current_question = question
         self._busy = True
-        self.panel.set_preview(pil_to_pixmap(img))
         self.panel.set_answer("")
-        self.panel.set_status("正在思考…")
+        self.panel.set_status(f"已截屏 {img.width}×{img.height}，正在识别…")
         self.panel.show()
         self.panel.raise_()
         self._worker = AskWorker(
