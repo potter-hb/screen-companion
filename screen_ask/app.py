@@ -28,6 +28,7 @@ class AskWorker(QThread):
         self.use_vision = use_vision
         self.ocr_fallback = ocr_fallback
         self.max_side = max_side
+        self.prior_text = ""
 
     def run(self):
         try:
@@ -55,8 +56,14 @@ class AskWorker(QThread):
         result = ocr.recognize(self.image)
         if not result:
             raise AIError("本地 OCR 未识别到文字")
+        text = result.content_text or result.text
+        if self.prior_text:
+            text = (
+                "【上一张截图的文字】\n" + self.prior_text
+                + "\n\n【本次截图的文字】\n" + text
+            )
         return self.client.ask_ocr(
-            self.question, self.system, result.content_text or result.text,
+            self.question, self.system, text,
         )
 
 
@@ -98,6 +105,7 @@ class ScreenAskApp(QObject):
         self._busy = False
         self._auto_on = False
         self._current_question = ""
+        self._current_prior = ""
         self._session_id = history.new_session_id()
         self._turn_no = 0
         self._current_turns: list[dict] = []
@@ -198,12 +206,13 @@ class ScreenAskApp(QObject):
         self.panel.raise_()
         self.ask_image(img, DEFAULT_QUESTION)
 
-    def ask_image(self, img, question):
+    def ask_image(self, img, question, prior_text: str = ""):
         if self._busy:
             self.panel.set_status("上一个问题还在回答中…")
             return
         self._last_image = img
         self._current_question = question
+        self._current_prior = prior_text
         self._busy = True
         self.panel.set_answer("")
         self.panel.set_status(f"已截屏 {img.width}×{img.height}，正在识别…")
@@ -214,6 +223,7 @@ class ScreenAskApp(QObject):
             bool(self.config["use_vision"]), bool(self.config["ocr_fallback"]),
             int(self.config["max_image_side"]),
         )
+        self._worker.prior_text = prior_text
         self._worker.done.connect(self.on_done)
         self._worker.failed.connect(self.on_error)
         self._worker.start()
@@ -230,6 +240,15 @@ class ScreenAskApp(QObject):
         Used when the first shot cut the problem off: the new capture is added
         as a new turn instead of replacing what is on screen.
         """
+        prior = ""
+        if self._current_turns:
+            prev = self._current_turns[-1]
+            try:
+                if prev.get("image") is not None:
+                    res = ocr.recognize(prev["image"])
+                    prior = res.content_text or res.text
+            except Exception:
+                prior = ""
         self.panel.hide()
         QApplication.processEvents()
         img = capture.grab_full()
@@ -237,7 +256,8 @@ class ScreenAskApp(QObject):
         self.panel.raise_()
         self.ask_image(
             img,
-            "这是补充的第二张截图，请结合前面的内容一起分析",
+            "这是补充的第二张截图，请结合上一张一起分析",
+            prior_text=prior,
         )
 
     def do_analyze_error(self):
@@ -254,6 +274,7 @@ class ScreenAskApp(QObject):
 
     def on_done(self, text):
         self._busy = False
+        self.panel.set_origin("")
         self._turn_no += 1
         thumb = history.save_thumbnail(self._last_image, self._session_id, self._turn_no)
         history.append(self._session_id, self._current_question, text,
@@ -263,6 +284,7 @@ class ScreenAskApp(QObject):
             "question": self._current_question, "answer": text,
             "thumb": thumb, "image": self._last_image,
         })
+        self._current_prior = ""
         self.panel.set_status("完成")
 
     def on_error(self, msg):
@@ -307,10 +329,12 @@ class ScreenAskApp(QObject):
             self._turn_no = 0
             self._current_turns = []
             self.panel.clear_turns()
+            stamp = dlg.chosen[0].get("time", "")
             for t in dlg.chosen:
                 self._turn_no += 1
                 self.panel.add_turn(t.get("question", ""), t.get("answer", ""),
                                     t.get("thumb", ""), None)
+            self.panel.set_origin("历史会话", stamp)
             self.panel.show()
             self.panel.raise_()
             self.panel.force_top()

@@ -76,6 +76,8 @@ class AnswerPanel(QWidget):
         self._turns: list[dict] = []
         self._index = -1
         self._current_image = None
+        self._origin = ""          # "" = live session, otherwise a label
+        self._session_time = ""
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -333,6 +335,22 @@ class AnswerPanel(QWidget):
         })
         self.show_turn(len(self._turns) - 1)
 
+    def set_origin(self, label: str, time_text: str = "") -> None:
+        """Mark whether the turns on screen are live or restored from history."""
+        self._origin = label
+        self._session_time = time_text
+        self._refresh_page_label()
+
+    def _refresh_page_label(self) -> None:
+        n = len(self._turns)
+        parts = []
+        if self._origin:
+            stamp = f" {self._session_time}" if self._session_time else ""
+            parts.append(f"{self._origin}{stamp}")
+        if n > 1:
+            parts.append(f"{self._index + 1} / {n}")
+        self.page_label.setText("   ".join(parts))
+
     def show_turn(self, index: int) -> None:
         if not self._turns:
             return
@@ -342,7 +360,7 @@ class AnswerPanel(QWidget):
         self._current_image = turn.get("image")
         self._set_thumbnail(turn.get("thumb"), turn.get("image"))
         n = len(self._turns)
-        self.page_label.setText(f"{self._index + 1} / {n}" if n > 1 else "")
+        self._refresh_page_label()
         self.btn_prev.setVisible(n > 1)
         self.btn_next.setVisible(n > 1)
         self.btn_prev.setEnabled(self._index > 0)
@@ -382,6 +400,8 @@ class AnswerPanel(QWidget):
         self._turns = []
         self._index = -1
         self._current_image = None
+        self._origin = ""
+        self._session_time = ""
         self.answer.clear()
         self.thumb_btn.hide()
         self.page_label.setText("")
