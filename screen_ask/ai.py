@@ -65,9 +65,21 @@ class AIClient:
             resp = httpx.post(
                 f"{self.base_url}/responses", json=body, headers=headers, timeout=self.timeout,
             )
+        except httpx.ConnectError as exc:
+            raise AIError(_connect_hint(exc)) from exc
         except httpx.HTTPError as exc:
             raise AIError(f"网络请求失败：{exc}") from exc
         if resp.status_code != 200:
+            if resp.status_code == 401:
+                raise AIError(
+                    "网关拒绝了请求（401）：API Key 不对或已过期。\n\n"
+                    "打开 Codex++ 重新登录一次，再到「设置」里核对 API Key。"
+                )
+            if resp.status_code == 429:
+                raise AIError(
+                    "请求太频繁（429），网关限流了。\n\n"
+                    "等几秒再试；如果一直这样，可能是配额用完了。"
+                )
             raise AIError(f"接口返回 {resp.status_code}：{_error_detail(resp)}")
         try:
             data = resp.json()
@@ -81,6 +93,25 @@ def _with_style(system_prompt: str, style) -> str:
         system_prompt.strip(), "",
         f"【回答结构 · {style.label}】", style.instruction,
     ])
+
+
+def _connect_hint(exc: Exception) -> str:
+    """Turn a refused connection into something the user can act on."""
+    text = str(exc)
+    if "10061" in text or "refused" in text.lower() or "actively refused" in text.lower():
+        return (
+            "连不上本地网关（127.0.0.1:57321）。\n\n"
+            "请先启动 **Codex++**，等它的图标出现在托盘后再试。\n\n"
+            "如果 Codex++ 已经开着，检查它的本地服务端口是不是 57321，"
+            "或者到「设置」里改 Base URL。"
+        )
+    if "timed out" in text.lower() or "timeout" in text.lower():
+        return (
+            "请求超时。\n\n"
+            "可能是模型响应慢，或者网关卡住了。"
+            "可以到「设置」里把「请求超时」调大一些。"
+        )
+    return f"网络请求失败：{text}"
 
 
 def _error_detail(resp: httpx.Response) -> str:
