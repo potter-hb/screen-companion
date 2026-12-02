@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ctypes
 
-from PySide6.QtCore import Qt, Signal, QPoint
+from PySide6.QtCore import Qt, Signal, QPoint, QRect, QSize
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -55,6 +55,95 @@ class _Header(QFrame):
         self._drag = None
 
 
+_RESIZE_MARGIN = 8
+_RESIZE_MIN = QSize(340, 240)
+
+_EDGE_CURSORS = {
+    "left": Qt.SizeHorCursor, "right": Qt.SizeHorCursor,
+    "top": Qt.SizeVerCursor, "bottom": Qt.SizeVerCursor,
+    "topleft": Qt.SizeFDiagCursor, "bottomright": Qt.SizeFDiagCursor,
+    "topright": Qt.SizeBDiagCursor, "bottomleft": Qt.SizeBDiagCursor,
+}
+
+
+def _cursor_for_edge(edge: str):
+    return _EDGE_CURSORS.get(edge, Qt.ArrowCursor)
+
+
+class _Resizer:
+    """Edge and corner hit-testing for a frameless window."""
+
+    def __init__(self, panel: "AnswerPanel"):
+        self._panel = panel
+        self._edge: str | None = None
+        self._start_pos = QPoint()
+        self._start_geom = QRect()
+
+    def edge_at(self, pos: QPoint) -> str | None:
+        w, h = self._panel.width(), self._panel.height()
+        m = _RESIZE_MARGIN
+        left = pos.x() <= m
+        right = pos.x() >= w - m
+        top = pos.y() <= m
+        bottom = pos.y() >= h - m
+        if top and left:
+            return "topleft"
+        if top and right:
+            return "topright"
+        if bottom and left:
+            return "bottomleft"
+        if bottom and right:
+            return "bottomright"
+        if left:
+            return "left"
+        if right:
+            return "right"
+        if top:
+            return "top"
+        if bottom:
+            return "bottom"
+        return None
+
+    def begin(self, pos: QPoint, edge: str) -> None:
+        self._edge = edge
+        self._start_pos = self._panel.mapToGlobal(pos)
+        self._start_geom = self._panel.geometry()
+
+    def update(self, global_pos: QPoint) -> None:
+        if not self._edge:
+            return
+        dx = global_pos.x() - self._start_pos.x()
+        dy = global_pos.y() - self._start_pos.y()
+        g = QRect(self._start_geom)
+        e = self._edge
+
+        if "right" in e:
+            g.setRight(g.right() + dx)
+        if "bottom" in e:
+            g.setBottom(g.bottom() + dy)
+        if "left" in e:
+            g.setLeft(g.left() + dx)
+        if "top" in e:
+            g.setTop(g.top() + dy)
+
+        # enforce the minimum size, keeping the dragged edge anchored
+        if g.width() < _RESIZE_MIN.width():
+            if "left" in e:
+                g.setLeft(g.right() - _RESIZE_MIN.width() + 1)
+            else:
+                g.setRight(g.left() + _RESIZE_MIN.width() - 1)
+        if g.height() < _RESIZE_MIN.height():
+            if "top" in e:
+                g.setTop(g.bottom() - _RESIZE_MIN.height() + 1)
+            else:
+                g.setBottom(g.top() + _RESIZE_MIN.height() - 1)
+
+        self._panel.setGeometry(g)
+
+    def finish(self) -> None:
+        self._edge = None
+
+
 class AnswerPanel(QWidget):
     follow_up = Signal(str)
     settings_clicked = Signal()
@@ -78,6 +167,7 @@ class AnswerPanel(QWidget):
         self._current_image = None
         self._origin = ""          # "" = live session, otherwise a label
         self._session_time = ""
+        self._resizer = _Resizer(self)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -115,7 +205,6 @@ class AnswerPanel(QWidget):
         for glyph, tip, sig in (
             ("≣", "历史记录", self.history_clicked),
             ("⚙", "设置（含快捷键绑定）", self.settings_clicked),
-            ("—", "隐藏面板", self.hide_clicked),
         ):
             b = QPushButton(glyph)
             b.setCursor(Qt.PointingHandCursor)
@@ -124,6 +213,12 @@ class AnswerPanel(QWidget):
             b.setStyleSheet(_ICON_BTN_STYLE)
             b.clicked.connect(sig)
             hl.addWidget(b)
+        self.btn_hide = QPushButton("—")
+        self.btn_hide.setCursor(Qt.PointingHandCursor)
+        self.btn_hide.setFixedSize(24, 24)
+        self.btn_hide.setStyleSheet(_ICON_BTN_STYLE)
+        self.btn_hide.clicked.connect(self.hide_clicked)
+        hl.addWidget(self.btn_hide)
         root.addWidget(header)
 
         # Always-on shortcut hints so the binding is discoverable without
@@ -250,6 +345,9 @@ class AnswerPanel(QWidget):
             f"识别 {show('snip')}   隐藏 {show('toggle_panel')}   "
             f"输入 {show('focus_input')}   自动 {show('toggle_auto')}"
         )
+        self.btn_hide.setToolTip(
+            f"隐藏面板\n恢复：按 {show('toggle_panel')}，或双击托盘图标"
+        )
 
     def _emit_ask(self):
         text = self.ask_input.text().strip()
@@ -272,12 +370,32 @@ class AnswerPanel(QWidget):
 
     def _on_opacity(self, value: int):
         self._bg_alpha = value / 100.0
+        self._apply_text_contrast()
         self.update()
 
     def set_opacity(self, value: float):
+        """Set background opacity only; text stays fully opaque.
+
+        Fading the whole window makes the answer unreadable. The fill alpha
+        changes here while the text keeps its own colour, so a low setting
+        gives a see-through panel with legible content.
+        """
         self._bg_alpha = value
         self.opacity_slider.setValue(int(value * 100))
+        self._apply_text_contrast()
         self.update()
+
+    def _apply_text_contrast(self) -> None:
+        """Keep controls legible when the background is very transparent."""
+        if not hasattr(self, "btn_prev"):
+            return
+        # Text colour is chosen for the background behind it: a near-opaque
+        # panel keeps the soft palette, a see-through one gets brighter text.
+        bright = self._bg_alpha < 0.65
+        color = "#ffffff" if bright else "#cdd6e4"
+        self.btn_prev.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
+        self.btn_next.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
+        self.btn_hide.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
 
     def opacity(self) -> float:
         return self._bg_alpha
@@ -411,6 +529,31 @@ class AnswerPanel(QWidget):
     def set_status(self, text: str):
         self.status.setText(text)
 
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            edge = self._resizer.edge_at(ev.position().toPoint())
+            if edge:
+                self._resizer.begin(ev.position().toPoint(), edge)
+                return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev):
+        if self._resizer._edge:
+            self._resizer.update(ev.globalPosition().toPoint())
+            return
+        edge = self._resizer.edge_at(ev.position().toPoint())
+        if edge:
+            self.setCursor(_cursor_for_edge(edge))
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._resizer._edge:
+            self._resizer.finish()
+            return
+        super().mouseReleaseEvent(ev)
+
     def set_preview(self, pixmap: QPixmap | None):
         """Kept for API compatibility; the thumbnail is no longer shown."""
         return None
@@ -421,11 +564,9 @@ class AnswerPanel(QWidget):
         path = QPainterPath()
         path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), 12, 12)
         alpha = int(max(0.0, min(1.0, self._bg_alpha)) * 255)
-        # Two coats. The first is fully opaque but tinted dark, the second
-        # carries the user's alpha, so busy backgrounds stop bleeding through
-        # while the slider still has a visible effect.
-        base_alpha = int(255 * (1.0 - self._bg_alpha * 0.35))
-        p.fillPath(path, QColor(16, 18, 24, base_alpha))
+        # Background only. Text is drawn by the child widgets with their own
+        # opaque colours, so a low alpha gives a see-through panel that is
+        # still readable.
         p.fillPath(path, QColor(24, 27, 34, alpha))
         p.setPen(QColor(255, 255, 255, 40))
         p.drawPath(path)
