@@ -44,6 +44,8 @@ class _Header(QFrame):
         self.setCursor(Qt.SizeAllCursor)
 
     def mousePressEvent(self, ev):
+        self._panel.setFocus(Qt.MouseFocusReason)
+        self._panel.activateWindow()
         if ev.button() == Qt.LeftButton:
             self._drag = ev.globalPosition().toPoint() - self._panel.frameGeometry().topLeft()
 
@@ -171,6 +173,7 @@ class AnswerPanel(QWidget):
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(360, 260)
         self.resize(520, 600)
         self._build()
@@ -180,7 +183,7 @@ class AnswerPanel(QWidget):
         root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(6)
 
-        header = _Header(self)
+        header = self.header = _Header(self)
         hl = QHBoxLayout(header)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(4)
@@ -347,6 +350,11 @@ class AnswerPanel(QWidget):
         )
         self.btn_hide.setToolTip(
             f"隐藏面板\n恢复：按 {show('toggle_panel')}，或双击托盘图标"
+        )
+        self.page_label.setToolTip(
+            "翻页：Alt + ← / →\n"
+            "聚焦输入框：Alt + Enter\n"
+            "隐藏面板：Esc"
         )
 
     def _emit_ask(self):
@@ -530,6 +538,10 @@ class AnswerPanel(QWidget):
         self.status.setText(text)
 
     def mousePressEvent(self, ev):
+        # The panel shows without stealing focus; once the user clicks it,
+        # take focus so the paging keys work.
+        self.setFocus(Qt.MouseFocusReason)
+        self.activateWindow()
         if ev.button() == Qt.LeftButton:
             edge = self._resizer.edge_at(ev.position().toPoint())
             if edge:
@@ -553,6 +565,21 @@ class AnswerPanel(QWidget):
             self._resizer.finish()
             return
         super().mouseReleaseEvent(ev)
+
+    def keyPressEvent(self, ev):
+        """Panel-local keys. Only fire when the panel has focus."""
+        key = ev.key()
+        if key == Qt.Key_Escape:
+            self.hide_clicked.emit()
+            return
+        if key in (Qt.Key_Left, Qt.Key_Right) and ev.modifiers() & Qt.AltModifier:
+            if self._turns:
+                self.show_turn(self._index + (-1 if key == Qt.Key_Left else 1))
+            return
+        if key in (Qt.Key_Return, Qt.Key_Enter) and ev.modifiers() & Qt.AltModifier:
+            self.focus_input()
+            return
+        super().keyPressEvent(ev)
 
     def set_preview(self, pixmap: QPixmap | None):
         """Kept for API compatibility; the thumbnail is no longer shown."""
