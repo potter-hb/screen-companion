@@ -23,6 +23,31 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def default_key_path() -> Path:
+    """Next to the exe when packaged, tools/ when running from source."""
+    import sys
+
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "license_private.pem"
+    return KEY_PATH
+
+
+def mint(name: str, days: int, machine: str = "", key_path: Path | None = None) -> str:
+    """Return a signed activation code. Raises if the private key is missing."""
+    from cryptography.hazmat.primitives import serialization
+
+    path = key_path or default_key_path()
+    priv = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    exp = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+    fields = {"v": 1, "name": name, "exp": exp}
+    if machine.strip():
+        fields["mid"] = machine.strip()
+    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
+    payload_b64 = _b64(payload.encode("utf-8"))
+    sig = priv.sign(payload_b64.encode("ascii"))
+    return f"{payload_b64}.{_b64(sig)}"
+
+
 def init() -> int:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -48,21 +73,12 @@ def init() -> int:
 
 
 def issue(name: str, days: int) -> int:
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    if not KEY_PATH.exists():
+    if not default_key_path().exists():
         print("no private key; run --init first")
         return 1
-    priv = serialization.load_pem_private_key(KEY_PATH.read_bytes(), password=None)
+    code = mint(name, days, MACHINE)
+    print(code)
     exp = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
-    fields = {"v": 1, "name": name, "exp": exp}
-    if MACHINE:
-        fields["mid"] = MACHINE
-    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
-    payload_b64 = _b64(payload.encode("utf-8"))
-    sig = priv.sign(payload_b64.encode("ascii"))
-    print(f"{payload_b64}.{_b64(sig)}")
     bound = f" | machine {MACHINE}" if MACHINE else " | any machine"
     print(f"# {name} | expires {exp}{bound}", file=sys.stderr)
     return 0

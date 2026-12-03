@@ -12,5 +12,6 @@ tools/license_private.pem
 license.dat
 build/
 dist/
+build-issuer/
 build/*.spec
 !tools/release.spec
