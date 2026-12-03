@@ -109,6 +109,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe tools\grade_quiz.py        # 题目页 + 真实网页判分
 .\.venv\Scripts\python.exe tools\grade_leetcode.py    # 算法题判分（思路 + 复杂度）
 .\.venv\Scripts\python.exe tools\probe_affinity.py     # 验证窗口防捕获 API
+.\.venv\Scripts\python.exe tools\test_panel_interaction.py  # 拖拽/点击/缩放不阻塞
 .\.venv\Scripts\python.exe tools\probe_vision.py      # 探测各模型读图能力
 ```
 
