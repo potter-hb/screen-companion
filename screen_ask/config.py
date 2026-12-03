@@ -30,6 +30,7 @@ DEFAULTS = {
     "ocr_fallback": True,
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
     "auto_interval_sec": 6,
+    "auto_on": False,
     "auto_target": "active_window",
     "panel_opacity": 0.9,
     "protect_from_capture": True,

@@ -160,6 +160,8 @@ class ScreenAskApp(QObject):
         ocr.warmup()
         self.register_hotkeys()
         self._license_timer.start()
+        if bool(self.config.get("auto_on", False)) and not self._auto_on:
+            self.toggle_auto()
         self.panel.set_status(
             f"全屏识别 {self.config['hotkeys']['snip']} · "
             f"隐藏 {self.config['hotkeys']['toggle_panel']}"
@@ -431,6 +433,9 @@ class ScreenAskApp(QObject):
             )
             self.panel.set_capture_protection(bool(self.config.get("protect_from_capture", True)))
             self.panel.set_click_through(bool(self.config.get("click_through", False)))
+            desired = bool(self.config.get("auto_on", False))
+            if desired != self._auto_on:
+                self.toggle_auto()
             if self._auto_on:
                 self.auto_timer.start(int(self.config["auto_interval_sec"]) * 1000)
             self.panel.set_status("设置已保存")

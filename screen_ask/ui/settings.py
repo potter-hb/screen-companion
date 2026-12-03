@@ -1,18 +1,45 @@
-"""Settings dialog: API endpoint, model, capture behaviour, hotkeys, prompt."""
+"""Settings dialog: tabbed, dark-themed, compact.
+
+Tabs keep the dialog short; a dark palette matches the panel so hotkey
+buttons and labels stay legible (the old light theme made them white-on-white).
+"""
 from __future__ import annotations
 
-import ctypes
-from ctypes import wintypes
-
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
-    QVBoxLayout,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import ocr
-from ..hotkeys import describe, parse_hotkey
+from ..hotkeys import parse_hotkey
+
+KNOWN_MODELS = [
+    "qwen4-max", "deepseek-v4-pro", "deepseek-v4.1-flash",
+    "glm-5.3-flash", "glm-5.4", "kimi-k3.1-pro",
+]
+
+_DIALOG_QSS = """
+QDialog{background:#181b22;}
+QLabel{color:#cdd3de;font-size:12px;}
+QGroupBox{color:#9aa3b2;border:1px solid rgba(255,255,255,0.12);
+  border-radius:6px;margin-top:10px;padding-top:4px;font-size:12px;}
+QGroupBox::title{subcontrol-origin:margin;left:8px;padding:0 4px;}
+QLineEdit,QPlainTextEdit,QComboBox,QSpinBox{
+  background:rgba(255,255,255,0.08);color:#eef1f6;
+  border:1px solid rgba(255,255,255,0.18);border-radius:4px;padding:4px;}
+QComboBox QAbstractItemView{background:#20242c;color:#eef1f6;}
+QCheckBox{color:#cdd3de;font-size:12px;}
+QTabWidget::pane{border:1px solid rgba(255,255,255,0.12);border-radius:6px;top:-1px;}
+QTabBar::tab{background:rgba(255,255,255,0.06);color:#9aa3b2;
+  padding:6px 14px;margin-right:2px;border-top-left-radius:4px;border-top-right-radius:4px;}
+QTabBar::tab:selected{background:rgba(127,178,255,0.28);color:#eef1f6;}
+QPushButton{color:#cdd3de;background:rgba(255,255,255,0.08);
+  border:1px solid rgba(255,255,255,0.15);border-radius:4px;padding:5px 12px;}
+QPushButton:hover{background:rgba(255,255,255,0.16);color:#ffffff;}
+"""
 
 
 class HotkeyEdit(QPushButton):
@@ -46,14 +73,16 @@ class HotkeyEdit(QPushButton):
             self.setText("请按下新的快捷键…")
             self.setStyleSheet(
                 "QPushButton{color:#0b1220;background:#7fb2ff;border:none;"
-                "border-radius:6px;padding:6px 10px;font-weight:600;}"
+                "border-radius:4px;padding:6px 10px;font-weight:600;}"
             )
         else:
             self.setText(self._combo or "点击设置")
             self.setStyleSheet(
-                "QPushButton{text-align:left;color:#e8eaed;background:rgba(255,255,255,0.08);"
-                "border:1px solid rgba(255,255,255,0.15);border-radius:6px;padding:6px 10px;}"
-                "QPushButton:hover{background:rgba(255,255,255,0.16);}"
+                "QPushButton{text-align:left;color:#eef1f6;"
+                "background:rgba(255,255,255,0.10);"
+                "border:1px solid rgba(255,255,255,0.25);border-radius:4px;"
+                "padding:6px 10px;font-size:12px;}"
+                "QPushButton:hover{background:rgba(255,255,255,0.20);}"
             )
 
     def keyPressEvent(self, ev):
@@ -65,7 +94,7 @@ class HotkeyEdit(QPushButton):
             self._refresh()
             return
         if key in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta):
-            return  # wait for the actual key
+            return
         name = _qt_key_name(key)
         if not name:
             return
@@ -103,7 +132,6 @@ def _qt_mods(mods) -> list[str]:
 
 
 def _qt_key_name(key: int) -> str | None:
-    """Map a Qt key code to the spelling parse_hotkey accepts."""
     special = {
         Qt.Key_Space: "space", Qt.Key_Return: "enter", Qt.Key_Enter: "enter",
         Qt.Key_Tab: "tab", Qt.Key_Backspace: "backspace",
@@ -124,27 +152,26 @@ def _qt_key_name(key: int) -> str | None:
     return None
 
 
-KNOWN_MODELS = [
-    "qwen4-max", "deepseek-v4-pro", "deepseek-v4.1-flash",
-    "glm-5.3-flash", "glm-5.4", "kimi-k3.1-pro",
-]
-
-
 class SettingsDialog(QDialog):
     def __init__(self, config, parent=None):
         super().__init__(parent)
         self.config = config
-        self.setWindowTitle("ScreenAsk 设置")
-        self.setMinimumWidth(520)
+        self.setWindowTitle("ScreenCompanion 设置")
+        self.setStyleSheet(_DIALOG_QSS)
+        self.setFixedSize(560, 480)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
         self._build()
         self._load()
 
     def _build(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        tabs = QTabWidget()
+        layout.addWidget(tabs, 1)
 
-        api_box = QGroupBox("API（OpenAI 兼容 Responses 接口）")
-        api_form = QFormLayout(api_box)
+        # --- tab 1: API ---
+        t_api = QWidget()
+        f = QFormLayout(t_api)
         self.base_url = QLineEdit()
         self.api_key = QLineEdit()
         self.api_key.setEchoMode(QLineEdit.Password)
@@ -154,43 +181,37 @@ class SettingsDialog(QDialog):
         self.timeout = QSpinBox()
         self.timeout.setRange(10, 600)
         self.timeout.setSuffix(" 秒")
-        api_form.addRow("Base URL", self.base_url)
-        api_form.addRow("API Key", self.api_key)
-        api_form.addRow("模型", self.model)
-        api_form.addRow("请求超时", self.timeout)
-        layout.addWidget(api_box)
+        f.addRow("Base URL", self.base_url)
+        f.addRow("API Key", self.api_key)
+        f.addRow("模型", self.model)
+        f.addRow("请求超时", self.timeout)
+        tabs.addTab(t_api, "接口")
 
-        cap_box = QGroupBox("识别与自动模式")
-        cap_form = QFormLayout(cap_box)
-        self.use_vision = QCheckBox("直接发送截图给视觉模型（推荐）")
+        # --- tab 2: capture / auto ---
+        t_cap = QWidget()
+        f = QFormLayout(t_cap)
+        self.use_vision = QCheckBox("直接发送截图给视觉模型")
         self.ocr_fallback = QCheckBox("视觉失败时回退到本地 OCR")
-        self.protect_capture = QCheckBox("禁止录屏 / 截图捕获此面板（WDA_EXCLUDEFROMCAPTURE）")
-        self.protect_capture.setToolTip(
-            "调用 Windows 原生 SetWindowDisplayAffinity，"
-            "OBS、系统截图与多数会议共享将抓不到此面板。"
-        )
-        self.auto_interval = QSpinBox()
-        self.auto_interval.setRange(2, 300)
-        self.auto_interval.setSuffix(" 秒")
+        self.protect_capture = QCheckBox("禁止录屏 / 截图捕获此面板")
+        self.auto_on = QCheckBox("启用自动模式（按间隔自动识别）")
+        self.auto_interval = QLineEdit()
+        self.auto_interval.setValidator(QIntValidator(2, 300))
+        self.auto_interval.setPlaceholderText("秒")
         self.max_side = QSpinBox()
         self.max_side.setRange(640, 4096)
         self.max_side.setSingleStep(160)
         self.max_side.setSuffix(" px")
-        cap_form.addRow(self.use_vision)
-        cap_form.addRow(self.ocr_fallback)
-        cap_form.addRow(self.protect_capture)
-        cap_form.addRow("自动截取间隔", self.auto_interval)
-        cap_form.addRow("截图最长边", self.max_side)
-        ocr_note = QLabel(
-            "本地 OCR 已安装" if ocr.available()
-            else "本地 OCR 未安装（可选：pip install rapidocr_onnxruntime）"
-        )
-        ocr_note.setStyleSheet("color:#888;")
-        cap_form.addRow(ocr_note)
-        layout.addWidget(cap_box)
+        f.addRow(self.use_vision)
+        f.addRow(self.ocr_fallback)
+        f.addRow(self.protect_capture)
+        f.addRow(self.auto_on)
+        f.addRow("自动截取间隔(秒)", self.auto_interval)
+        f.addRow("截图最长边", self.max_side)
+        tabs.addTab(t_cap, "识别")
 
-        display_box = QGroupBox("显示")
-        disp_form = QFormLayout(display_box)
+        # --- tab 3: display ---
+        t_disp = QWidget()
+        f = QFormLayout(t_disp)
         self.font_family = QComboBox()
         self.font_family.setEditable(True)
         self.font_family.addItems([
@@ -200,62 +221,53 @@ class SettingsDialog(QDialog):
         self.font_size = QSpinBox()
         self.font_size.setRange(9, 28)
         self.font_size.setSuffix(" pt")
-        disp_form.addRow("字体", self.font_family)
-        disp_form.addRow("字号", self.font_size)
-        self.click_through = QCheckBox("鼠标穿透（点击落到下面的窗口，面板只看不操作）")
-        self.click_through.setToolTip(
-            "开启后无法拖动面板，也无法使用面板上的按钮，需要用快捷键控制。"
-        )
-        disp_form.addRow(self.click_through)
-        layout.addWidget(display_box)
+        self.click_through = QCheckBox("鼠标穿透（点击落到下面的窗口）")
+        f.addRow("字体", self.font_family)
+        f.addRow("字号", self.font_size)
+        f.addRow(self.click_through)
+        tabs.addTab(t_disp, "显示")
 
-        hk_box = QGroupBox("全局快捷键")
-        hk_form = QFormLayout(hk_box)
-        hint = QLabel(
-            "点按钮 → 按下新的组合键 → 自动填入。Esc 取消。"
-            "鼠标侧键直接按侧键即可绑定为 mouse4 / mouse5。"
-        )
+        # --- tab 4: hotkeys ---
+        t_hk = QWidget()
+        v = QVBoxLayout(t_hk)
+        hint = QLabel("点按钮 → 按新组合键 → 自动填入；Esc 取消；鼠标侧键直接按。")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#8b95a5;font-size:12px;")
-        hk_form.addRow(hint)
+        hint.setStyleSheet("color:#9aa3b2;")
+        v.addWidget(hint)
+        f = QFormLayout()
         self.hk_snip = HotkeyEdit()
         self.hk_panel = HotkeyEdit()
         self.hk_input = HotkeyEdit()
         self.hk_auto = HotkeyEdit()
-        hk_form.addRow("全屏识别", self.hk_snip)
-        hk_form.addRow("显示/隐藏面板", self.hk_panel)
-        hk_form.addRow("跳到输入框", self.hk_input)
-        hk_form.addRow("开关自动模式", self.hk_auto)
+        f.addRow("全屏识别", self.hk_snip)
+        f.addRow("显示/隐藏面板", self.hk_panel)
+        f.addRow("跳到输入框", self.hk_input)
+        f.addRow("开关自动模式", self.hk_auto)
+        v.addLayout(f)
         self.hk_conflict = QLabel("")
         self.hk_conflict.setWordWrap(True)
-        self.hk_conflict.setStyleSheet("color:#ff8a80;font-size:12px;")
-        hk_form.addRow(self.hk_conflict)
+        self.hk_conflict.setStyleSheet("color:#ff8a80;")
+        v.addWidget(self.hk_conflict)
+        v.addStretch(1)
         for edit in (self.hk_snip, self.hk_panel, self.hk_input, self.hk_auto):
             edit.changed.connect(lambda _=None: self._check_conflicts())
-        layout.addWidget(hk_box)
+        tabs.addTab(t_hk, "快捷键")
 
-        lic_box = QGroupBox("授权")
-        lic_row = QHBoxLayout(lic_box)
+        # --- tab 5: license + prompt ---
+        t_misc = QWidget()
+        v = QVBoxLayout(t_misc)
         from .. import license as _lic
         ok, info = _lic.status()
-        self.lic_label = QLabel(
-            (f"已激活：{info['name']}，有效期至 {info['exp']}"
-             + (f"，绑定本机 {info['mid']}" if info.get("mid") else "，不绑定机器"))
-            if ok else f"未激活（{info}）"
-        )
+        self.lic_label = QLabel(self._lic_text(ok, info))
         self.lic_label.setWordWrap(True)
-        lic_row.addWidget(self.lic_label, 1)
+        v.addWidget(self.lic_label)
         btn_lic = QPushButton("输入激活码")
         btn_lic.clicked.connect(self._open_activate)
-        lic_row.addWidget(btn_lic)
-        layout.addWidget(lic_box)
-
-        prompt_box = QGroupBox("助手提示词")
-        pv = QVBoxLayout(prompt_box)
+        v.addWidget(btn_lic)
+        v.addWidget(QLabel("助手提示词"))
         self.prompt = QPlainTextEdit()
-        self.prompt.setMinimumHeight(90)
-        pv.addWidget(self.prompt)
-        layout.addWidget(prompt_box)
+        v.addWidget(self.prompt, 1)
+        tabs.addTab(t_misc, "授权/提示词")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("保存")
@@ -263,6 +275,13 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    @staticmethod
+    def _lic_text(ok, info) -> str:
+        if not ok:
+            return f"未激活（{info}）"
+        bound = f"，绑定本机 {info['mid']}" if info.get("mid") else "，不绑定机器"
+        return f"已激活：{info['name']}，有效期至 {info['exp']}{bound}"
 
     def _load(self):
         c = self.config
@@ -273,10 +292,11 @@ class SettingsDialog(QDialog):
         self.use_vision.setChecked(bool(c["use_vision"]))
         self.ocr_fallback.setChecked(bool(c["ocr_fallback"]))
         self.protect_capture.setChecked(bool(c.get("protect_from_capture", True)))
-        self.auto_interval.setValue(int(c["auto_interval_sec"]))
+        self.auto_on.setChecked(bool(c.get("auto_on", False)))
+        self.auto_interval.setText(str(int(c["auto_interval_sec"])))
         self.max_side.setValue(int(c["max_image_side"]))
         self.font_family.setCurrentText(c.get("font_family") or "Microsoft YaHei UI")
-        self.font_size.setValue(int(c.get("font_size", 13)))
+        self.font_size.setValue(int(c.get("font_size", 12)))
         self.click_through.setChecked(bool(c.get("click_through", False)))
         hk = c["hotkeys"]
         self.hk_snip.set_combo(hk["snip"])
@@ -290,14 +310,8 @@ class SettingsDialog(QDialog):
         from .activate import ActivateDialog
         from .. import license as _lic
 
-        dlg = ActivateDialog(self)
-        if dlg.exec():
-            ok, info = _lic.status()
-            self.lic_label.setText(
-                (f"已激活：{info['name']}，有效期至 {info['exp']}"
-                 + (f"，绑定本机 {info['mid']}" if info.get("mid") else "，不绑定机器"))
-                if ok else f"未激活（{info}）"
-            )
+        if ActivateDialog(self).exec():
+            self.lic_label.setText(self._lic_text(*_lic.status()))
 
     def _check_conflicts(self):
         edits = [
@@ -330,7 +344,11 @@ class SettingsDialog(QDialog):
         c["use_vision"] = self.use_vision.isChecked()
         c["ocr_fallback"] = self.ocr_fallback.isChecked()
         c["protect_from_capture"] = self.protect_capture.isChecked()
-        c["auto_interval_sec"] = self.auto_interval.value()
+        c["auto_on"] = self.auto_on.isChecked()
+        try:
+            c["auto_interval_sec"] = max(2, min(300, int(self.auto_interval.text())))
+        except ValueError:
+            c["auto_interval_sec"] = int(c.get("auto_interval_sec", 6))
         c["max_image_side"] = self.max_side.value()
         c["font_family"] = self.font_family.currentText().strip()
         c["font_size"] = self.font_size.value()
@@ -342,7 +360,6 @@ class SettingsDialog(QDialog):
             "toggle_auto": self.hk_auto.combo(),
         }
         if self.hk_conflict.text():
-            self.hk_conflict.setStyleSheet("color:#ff8a80;font-size:12px;font-weight:600;")
             return
         c["system_prompt"] = self.prompt.toPlainText().strip()
         c.save()
