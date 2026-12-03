@@ -29,6 +29,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[],
     noarchive=False,
+    optimize=2,
 )
 
 # Drop stale system DLLs that some wheels / the host Python bundle. An older

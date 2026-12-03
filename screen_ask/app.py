@@ -35,6 +35,11 @@ class AskWorker(QThread):
 
     def run(self):
         try:
+            from . import license
+            ok, _info = license.status()
+            if not ok:
+                self.failed.emit("未激活或授权已过期，请重新激活")
+                return
             if self.use_vision:
                 self.stage.emit("正在发送截图给模型…")
                 try:
@@ -145,12 +150,16 @@ class ScreenAskApp(QObject):
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._tick_elapsed)
+        self._license_timer = QTimer(self)
+        self._license_timer.setInterval(60_000)
+        self._license_timer.timeout.connect(self._recheck_license)
 
         self._build_tray()
 
     def start(self):
         ocr.warmup()
         self.register_hotkeys()
+        self._license_timer.start()
         self.panel.set_status(
             f"全屏识别 {self.config['hotkeys']['snip']} · "
             f"隐藏 {self.config['hotkeys']['toggle_panel']}"
@@ -213,6 +222,8 @@ class ScreenAskApp(QObject):
 
     def do_snip(self):
         """Capture the whole screen and answer about it. No region selection."""
+        if not self._ensure_licensed():
+            return
         self.panel.hide()  # keep the panel itself out of the capture
         QApplication.processEvents()
         img = capture.grab_full()
@@ -255,6 +266,27 @@ class ScreenAskApp(QObject):
             secs = int(time.time() - self._stage_started)
             self.panel.set_status(f"{self._stage_text}（{secs}s）")
 
+    def _ensure_licensed(self) -> bool:
+        from . import license
+        from .ui.activate import ActivateDialog
+
+        ok, _info = license.status()
+        if ok:
+            return True
+        dlg = ActivateDialog(self.panel)
+        if dlg.exec():
+            return True
+        self.panel.hide()
+        return False
+
+    def _recheck_license(self):
+        from . import license
+
+        ok, _info = license.status()
+        if not ok:
+            self.panel.hide()
+            self.panel.set_status("授权失效，请重新激活")
+
     def on_follow_up(self, text):
         if self._last_image is None:
             self.panel.set_status("先截取一张屏幕，再追问")
@@ -267,6 +299,8 @@ class ScreenAskApp(QObject):
         Used when the first shot cut the problem off: the new capture is added
         as a new turn instead of replacing what is on screen.
         """
+        if not self._ensure_licensed():
+            return
         prior = ""
         if self._current_turns:
             prev = self._current_turns[-1]
@@ -289,6 +323,8 @@ class ScreenAskApp(QObject):
 
     def do_analyze_error(self):
         """Re-capture and analyse whatever error is on screen right now."""
+        if not self._ensure_licensed():
+            return
         self.panel.hide()
         QApplication.processEvents()
         img = capture.grab_full()

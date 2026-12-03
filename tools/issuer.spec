@@ -26,6 +26,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=["rapidocr_onnxruntime", "onnxruntime", "mss", "httpx"],
     noarchive=False,
+    optimize=2,
 )
 
 _BAD_PREFIX = ("api-ms-win-",)
