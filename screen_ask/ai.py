@@ -61,14 +61,24 @@ class AIClient:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        try:
-            resp = httpx.post(
-                f"{self.base_url}/responses", json=body, headers=headers, timeout=self.timeout,
-            )
-        except httpx.ConnectError as exc:
-            raise AIError(_connect_hint(exc)) from exc
-        except httpx.HTTPError as exc:
-            raise AIError(f"网络请求失败：{exc}") from exc
+        import random
+        import time as _time
+
+        resp = None
+        for attempt in range(4):
+            try:
+                resp = httpx.post(
+                    f"{self.base_url}/responses", json=body, headers=headers,
+                    timeout=self.timeout,
+                )
+            except httpx.ConnectError as exc:
+                raise AIError(_connect_hint(exc)) from exc
+            except httpx.HTTPError as exc:
+                raise AIError(f"网络请求失败：{exc}") from exc
+            if resp.status_code == 429 and attempt < 3:
+                _time.sleep(min(8.0, (2 ** attempt) + random.random()))
+                continue
+            break
         if resp.status_code != 200:
             if resp.status_code == 401:
                 raise AIError(

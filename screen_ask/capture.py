@@ -84,7 +84,7 @@ def to_data_url(img: Image.Image, max_side: int = 1600) -> str:
     buf = io.BytesIO()
     im.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return f"[image omitted]"
+    return f"data:image/png;base64,{b64}"
 
 
 def average_hash(img: Image.Image) -> int:

@@ -35,6 +35,18 @@ _BACKGROUND = None
 _BACKGROUND_FULL = None
 
 
+def _workstation_locked() -> bool:
+    """OpenInputDesktop fails while the workstation is locked."""
+    import ctypes
+    u = ctypes.windll.user32
+    u.OpenInputDesktop.restype = ctypes.c_void_p
+    h = u.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+    if not h:
+        return True
+    u.CloseDesktop(ctypes.c_void_p(h))
+    return False
+
+
 class BITMAPINFOHEADER(ctypes.Structure):
     _fields_ = [
         ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
@@ -123,10 +135,6 @@ def run_case(app, protected: bool) -> dict:
     panel = AnswerPanel(0.9)
     panel.set_capture_protection(protected)
     panel.set_answer("## 测试面板\n\n这是用于验证防捕获功能的示例内容。")
-    if _BACKGROUND_FULL is None:
-        _BACKGROUND_FULL = grab_full()
-        print("full-screen background captured")
-
     panel.show()
     panel.raise_()
     for _ in range(8):
@@ -137,7 +145,19 @@ def run_case(app, protected: bool) -> dict:
         time.sleep(0.03)
     app.processEvents()
     x, y, w, h = panel_rect(panel)
-    _BACKGROUND = _BACKGROUND_FULL.crop((x, y, x + w, y + h))
+    # Capture the background with the panel hidden immediately before the
+    # protected capture, so a changing desktop (clock, other windows) does not
+    # produce a false difference.
+    panel.hide()
+    for _ in range(10):
+        app.processEvents()
+    _BACKGROUND = grab_mss(x, y, w, h)
+    panel.show()
+    panel.raise_()
+    for _ in range(20):
+        app.processEvents()
+        panel.force_top()
+    app.processEvents()
     hwnd = int(panel.winId())
     print(f"[protection={'ON' if protected else 'OFF'}] hwnd={hwnd} "
           f"affinity=0x{winproc._affinity_raw(hwnd):x} rect=({x},{y},{w}x{h})")
@@ -156,6 +176,9 @@ def run_case(app, protected: bool) -> dict:
 
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
+    if _workstation_locked():
+        print("SKIP: workstation locked; screen-capture comparison unreliable")
+        return 0
     on = run_case(app, True)
     off = run_case(app, False)
 

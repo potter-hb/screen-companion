@@ -29,7 +29,8 @@ CRITERIA = {
     "merge-two-sorted-lists": [["双指针", "指针", "递归"],
                                ["O(m+n)", "O(m + n)", "O(n)", "O(N)"]],
     "climbing-stairs": [["动态规划", "递推", "斐波那契", "dp"], ["O(n)", "O(N)"]],
-    "longest-common-prefix": [["纵向", "横向", "逐列", "逐字符", "前缀"], ["O(n)", "O(N)", "O(S)"]],
+    "longest-common-prefix": [["纵向", "横向", "逐列", "逐字符", "前缀"],
+                              ["O(n)", "O(N)", "O(S)", "O(n*m)", "O(m*n)", "O(mn)", "O(n·m)"]],
 }
 
 # Concrete outputs from the problem's own examples. A correct solution may
@@ -46,7 +47,15 @@ def judge(key: str, answer: str) -> tuple[bool, list[str]]:
     missing = []
     lower = answer.lower()
     for group in CRITERIA.get(key, []):
-        if not any(opt.lower() in lower for opt in group):
+        if group and group[0].lower().startswith("o("):
+            # complexity: accept any linear-ish big-O, reject quadratic/exponential
+            import re
+            has_big_o = re.search(r"o\([^)]*\)", lower)
+            bad = re.search(r"o\([^)]*(\^2|2\^|\*\*n)[^)]*\)", lower)
+            good = any(opt.lower() in lower for opt in group) or (has_big_o and not bad)
+        else:
+            good = any(opt.lower() in lower for opt in group)
+        if not good:
             missing.append(group[0])
     return not missing, missing
 

@@ -83,7 +83,21 @@ def save_code(code: str) -> None:
 
 
 def status() -> tuple[bool, dict | str]:
+    # Cache by file mtime/size so per-question and periodic checks are cheap.
+    path = license_path()
+    try:
+        st = path.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key is not None and _STATUS_CACHE.get("key") == key:
+        return _STATUS_CACHE["val"]
     code = saved_code()
-    if not code:
-        return False, "未激活"
-    return verify_code(code)
+    val = (False, "未激活") if not code else verify_code(code)
+    if key is not None:
+        _STATUS_CACHE["key"] = key
+        _STATUS_CACHE["val"] = val
+    return val
+
+
+_STATUS_CACHE: dict = {}
