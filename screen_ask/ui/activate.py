@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
+    QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
 
-from .. import license
+from .. import license, machine
 
 
 class ActivateDialog(QDialog):
@@ -26,9 +26,25 @@ class ActivateDialog(QDialog):
         head.setStyleSheet("color:#8b95a5;font-size:12px;")
         layout.addWidget(head)
 
-        tip = QLabel("输入作者提供的激活码（含有效期）。激活码与本机无关，可离线校验。")
+        tip = QLabel("输入作者提供的激活码（含有效期，离线校验）。")
         tip.setWordWrap(True)
         layout.addWidget(tip)
+
+        fp_row = QHBoxLayout()
+        fp = machine.fingerprint()
+        fp_label = QLabel(f"本机指纹：{fp}")
+        fp_label.setStyleSheet("color:#8b95a5;font-size:12px;")
+        fp_row.addWidget(fp_label, 1)
+        btn_copy = QPushButton("复制")
+        btn_copy.setToolTip("把指纹发给作者，可换取绑定本机的激活码")
+        btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(fp))
+        fp_row.addWidget(btn_copy)
+        layout.addLayout(fp_row)
+
+        note = QLabel("不绑定机器的码任何电脑都能用；绑定码只在本机生效。")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#8b95a5;font-size:11px;")
+        layout.addWidget(note)
 
         self.code = QLineEdit()
         self.code.setPlaceholderText("粘贴激活码…")

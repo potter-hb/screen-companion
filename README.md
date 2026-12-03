@@ -167,6 +167,10 @@ MIT，见 `LICENSE`。
 - 私钥在 `tools/license_private.pem`（已 gitignore，**不会进包**），只在你手里。
 - 程序内只嵌公钥，能校验但不能伪造激活码。
 - 发码：`python tools/make_license.py --name 朋友A --days 30`，把输出的一串给朋友。
+- 一机一码：朋友在激活框里复制「本机指纹」发给你，然后
+  `python tools/make_license.py --name 朋友A --days 30 --machine <指纹>`。
+  绑定码只在该指纹的机器上生效；不带 `--machine` 的码仍是不绑定通用码。
+  查本机指纹：`python tools/make_license.py --fingerprint`。
 - 朋友首次启动会看到激活框，粘贴激活码即可；到期后需新码。
 - 激活状态存在 exe 旁的 `license.dat`；设置面板里也能看到有效期和换码入口。
 

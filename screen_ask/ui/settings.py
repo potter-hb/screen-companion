@@ -239,7 +239,9 @@ class SettingsDialog(QDialog):
         from .. import license as _lic
         ok, info = _lic.status()
         self.lic_label = QLabel(
-            f"已激活：{info['name']}，有效期至 {info['exp']}" if ok else f"未激活（{info}）"
+            (f"已激活：{info['name']}，有效期至 {info['exp']}"
+             + (f"，绑定本机 {info['mid']}" if info.get("mid") else "，不绑定机器"))
+            if ok else f"未激活（{info}）"
         )
         self.lic_label.setWordWrap(True)
         lic_row.addWidget(self.lic_label, 1)
@@ -292,7 +294,9 @@ class SettingsDialog(QDialog):
         if dlg.exec():
             ok, info = _lic.status()
             self.lic_label.setText(
-                f"已激活：{info['name']}，有效期至 {info['exp']}" if ok else f"未激活（{info}）"
+                (f"已激活：{info['name']}，有效期至 {info['exp']}"
+                 + (f"，绑定本机 {info['mid']}" if info.get("mid") else "，不绑定机器"))
+                if ok else f"未激活（{info}）"
             )
 
     def _check_conflicts(self):

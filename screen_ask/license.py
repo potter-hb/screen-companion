@@ -60,7 +60,15 @@ def verify_code(code: str) -> tuple[bool, dict | str]:
         return False, "激活码缺少有效期"
     if exp < datetime.date.today():
         return False, f"激活码已于 {exp.isoformat()} 过期"
-    return True, {"name": payload.get("name", ""), "exp": exp.isoformat()}
+    info = {"name": payload.get("name", ""), "exp": exp.isoformat()}
+    bound = payload.get("mid")
+    if bound:
+        from . import machine
+
+        if machine.normalize(bound) != machine.normalize(machine.fingerprint()):
+            return False, "激活码绑定了其它机器，与本机指纹不符"
+        info["mid"] = machine.fingerprint()
+    return True, info
 
 
 def saved_code() -> str:

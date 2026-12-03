@@ -56,22 +56,38 @@ def issue(name: str, days: int) -> int:
         return 1
     priv = serialization.load_pem_private_key(KEY_PATH.read_bytes(), password=None)
     exp = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
-    payload = json.dumps(
-        {"v": 1, "name": name, "exp": exp}, ensure_ascii=False, separators=(",", ":")
-    )
+    fields = {"v": 1, "name": name, "exp": exp}
+    if MACHINE:
+        fields["mid"] = MACHINE
+    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     payload_b64 = _b64(payload.encode("utf-8"))
     sig = priv.sign(payload_b64.encode("ascii"))
     print(f"{payload_b64}.{_b64(sig)}")
-    print(f"# {name} | expires {exp}", file=sys.stderr)
+    bound = f" | machine {MACHINE}" if MACHINE else " | any machine"
+    print(f"# {name} | expires {exp}{bound}", file=sys.stderr)
     return 0
+
+
+MACHINE = ""
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--init", action="store_true")
+    ap.add_argument("--fingerprint", action="store_true",
+                    help="print this machine's fingerprint and exit")
     ap.add_argument("--name", default="friend")
     ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--machine", default="",
+                    help="bind the code to a fingerprint (one machine per code)")
     args = ap.parse_args()
+    if args.fingerprint:
+        sys.path.insert(0, str(ROOT))
+        from screen_ask import machine
+        print(machine.fingerprint())
+        return 0
+    global MACHINE
+    MACHINE = args.machine.strip()
     return init() if args.init else issue(args.name, args.days)
 
 
