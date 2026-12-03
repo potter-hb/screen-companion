@@ -59,8 +59,9 @@ class _Header(QFrame):
         self.setCursor(Qt.SizeAllCursor)
 
     def mousePressEvent(self, ev):
-        self._panel.setFocus(Qt.MouseFocusReason)
-        self._panel.activateWindow()
+        if not self._panel.isActiveWindow():
+            self._panel.setFocus(Qt.MouseFocusReason)
+            self._panel.activateWindow()
         if ev.button() == Qt.LeftButton:
             self._drag = ev.globalPosition().toPoint() - self._panel.frameGeometry().topLeft()
 
@@ -432,20 +433,6 @@ class AnswerPanel(QWidget):
         self.btn_prev.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
         self.btn_next.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
         self.btn_hide.setStyleSheet(_ICON_BTN_STYLE.replace("#cdd6e4", color))
-        # With little or no shell behind it, text needs its own contrast.
-        # A soft dark shadow keeps it readable over any desktop content.
-        if self._bg_alpha < 0.5:
-            from PySide6.QtWidgets import QGraphicsDropShadowEffect
-            from PySide6.QtGui import QColor as _QC
-
-            if self.answer.graphicsEffect() is None:
-                fx = QGraphicsDropShadowEffect(self.answer)
-                fx.setBlurRadius(6)
-                fx.setOffset(0, 1)
-                fx.setColor(_QC(0, 0, 0, 220))
-                self.answer.setGraphicsEffect(fx)
-        else:
-            self.answer.setGraphicsEffect(None)
         self._apply_shell_mode()
 
     def _apply_shell_mode(self) -> None:
@@ -611,8 +598,9 @@ class AnswerPanel(QWidget):
     def mousePressEvent(self, ev):
         # The panel shows without stealing focus; once the user clicks it,
         # take focus so the paging keys work.
-        self.setFocus(Qt.MouseFocusReason)
-        self.activateWindow()
+        if not self.isActiveWindow():
+            self.setFocus(Qt.MouseFocusReason)
+            self.activateWindow()
         if ev.button() == Qt.LeftButton:
             edge = self._resizer.edge_at(ev.position().toPoint())
             if edge:
@@ -625,10 +613,12 @@ class AnswerPanel(QWidget):
             self._resizer.update(ev.globalPosition().toPoint())
             return
         edge = self._resizer.edge_at(ev.position().toPoint())
-        if edge:
-            self.setCursor(_cursor_for_edge(edge))
-        else:
-            self.unsetCursor()
+        if edge != getattr(self, "_last_edge", None):
+            self._last_edge = edge
+            if edge:
+                self.setCursor(_cursor_for_edge(edge))
+            else:
+                self.unsetCursor()
         super().mouseMoveEvent(ev)
 
     def mouseReleaseEvent(self, ev):
