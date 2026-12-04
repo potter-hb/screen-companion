@@ -9,6 +9,8 @@ tools/quiz_shots/
 tools/web_shots/
 tools/leetcode_problems.json
 tools/license_private.pem
+tools/issued_codes.jsonl
+issued_codes.jsonl
 license.dat
 build/
 dist/
